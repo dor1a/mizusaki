@@ -42,17 +42,20 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R14 | Some stacks stay manual only: the host basics (VPN, the agents themselves) and the Docker socket proxy mizusaki goes through. A change to identity provider blueprints alone does not recreate the provider, which applies blueprints from the files itself (marked with a label) |
 | R15 | The server and the agent live in this one repository, as in hikifune (`cmd/mizusaki`, `cmd/mizusaki-agent`, one Dockerfile with two targets), so one tag builds both from the same commit |
 | R16 | A host's `.env` holds secrets only (tokens, passwords, API keys). Every value that is not secret, per-host ones such as channel and section IDs included, lives in Git in that host's `.env.<app>` files. Moving the current non-secret values out of the host files is work in the Compose repository, outside mizusaki |
+| R17 | Image tags stay in Git and hikifune keeps updating the images, as it does now. hikifune recreates a container with its labels copied and only the image changed, so the configuration hash mizusaki compares does not move. Pinning digests in Git, with hikifune committing each new one, can come later |
+| R18 | Agents poll the repository, every 3 minutes by default, and a setting changes the interval. Polling needs nothing exposed. A webhook can come later |
+| R19 | Nothing pushes to the repository on its own. A rollback from the web UI deploys an earlier commit from the agent's history and turns automatic sync off for that application (R11), as Argo CD does. A person makes the revert commit that brings Git in line. The server and the hosts keep read-only access (R10) |
+| R20 | The server dials each agent, as hikifune does (its R26). Each agent has its own token and listens on a tailnet or LAN address, and both sides check the protocol version when they connect. The tailnet provides the encryption |
+| R21 | Web UI sign-in works as in hikifune (its R33): OpenID Connect with PKCE inside the app, and `MIZUSAKI_AUTH` is required, `oidc` or `none`. The first server signs people in through the identity provider. A second server is reached over the tailnet only and runs with `none`, since sign-in through the provider would depend on the host the provider runs on |
+| R22 | An agent keeps its deploy history as JSON files in its data directory, the last N deploys of each stack, the way hikifune's server keeps its state (its R27) |
 
 ### Proposed
 
 | ID | Proposal | Why |
 | -- | -- | -- |
-| P1 | Image tags stay in Git and hikifune keeps updating the images. The other way, digests pinned in Git and hikifune committing the new digest, can come later | Keeps hikifune as it is. hikifune recreates a container with its labels copied and only the image changed, so the configuration hash mizusaki compares does not move |
 | P2 | Secrets stay in each host's `.env` file, outside Git (R16), and an agent refuses to sync a stack whose `.env` lacks a key the host's `.env.example` lists. Where secrets live later (encrypted in Git with sops and an age key per host, or fetched from a secret store the way External Secrets Operator does) is decided before M4, with rollback | Nothing has to change on the hosts to start. A rollback by revert commit would also roll back secrets kept in Git, so the two have to be designed together |
 | P3 | Only Compose stacks. DNS and tunnel routes, and identity provider configuration, stay where they are managed now | Each has its own tool and source of truth |
 | P4 | A sync window around hikifune's update run (for example 00:50 to 01:30) | mizusaki should not sync a stack while hikifune recreates its containers |
-| P5 | Polling first, a webhook later | Polling needs nothing exposed |
-| P6 | A second server is reached over the tailnet only, with a local account or the tailnet identity | Sign-in through the identity provider would depend on the host the provider runs on |
 
 ### Not doing
 
@@ -67,10 +70,10 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | -- | -- | -- |
 | Keeps in line | The Compose configuration and mounted files in Git | The image behind each tag |
 | Recreates a container when | Its configuration hash differs from Git | A newer image digest is out |
-| Leaves alone | Image updates (P1) | Configuration: it copies everything but the image |
+| Leaves alone | Image updates (R17) | Configuration: it copies everything but the image |
 | Runs | On a push to Git, or by hand | On its daily schedule |
 
-The two meet on the same containers, so P4 keeps them apart in time and P1 keeps them apart in what they change.
+The two meet on the same containers, so P4 keeps them apart in time and R17 keeps them apart in what they change.
 
 ## Milestones
 
@@ -101,7 +104,7 @@ Done when: the status matches what a person finds by hand on one host.
 
 ### M4. Automatic sync
 
-- Polling, automatic sync, self-heal, prune, sync windows (P4), rollback (R11).
+- Polling (R18), automatic sync, self-heal, prune, sync windows (P4), rollback (R11, R19).
 
 ### M5. Notifications
 
@@ -115,14 +118,14 @@ Done when: the status matches what a person finds by hand on one host.
 
 | # | Question | Notes |
 | -- | -- | -- |
-| 1 | Images in Git | P1 proposes tags only |
-| 2 | Where secrets live after M3 | P2. sops and age, or a secret store. Rollback must not undo a secret change |
-| 3 | Polling interval | P5 |
-| 4 | Who pushes a rollback's revert commit | R10 gives the hosts read-only keys and R11 makes a rollback a revert commit, so some part (the server?) needs write access to the repository |
-| 5 | How the server and the agents talk | M2 says the server dials the agents. Transport, authentication and TLS are not decided |
-| 6 | How a person signs in to the first server | P6 covers only a second server |
-| 7 | Where and in what form an agent keeps its deploy history | R8 puts the history with the agents |
-| 8 | "Done when" for M2 to M6 | Only M0 and M1 have one |
+| 1 | Images in Git | Decided: tags only (R17) |
+| 2 | Where secrets live after M3 | Decided to settle before M4, together with rollback (P2). sops and age, or a secret store. Rollback must not undo a secret change |
+| 3 | Polling interval | Decided: 3 minutes by default (R18) |
+| 4 | Who pushes a rollback's revert commit | Decided: nothing pushes on its own, and a person makes the revert commit (R19) |
+| 5 | How the server and the agents talk | Decided: the server dials each agent with a token per agent (R20) |
+| 6 | How a person signs in to the first server | Decided: OpenID Connect inside the app, set with `MIZUSAKI_AUTH` (R21) |
+| 7 | Where and in what form an agent keeps its deploy history | Decided: JSON files in the agent's data directory (R22) |
+| 8 | "Done when" for M2 to M6 | Decided: each is written when its milestone starts |
 
 ## Logo
 
