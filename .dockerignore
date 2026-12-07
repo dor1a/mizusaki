@@ -4,3 +4,4 @@ docs
 Dockerfile
 .dockerignore
 .env
+.e2e

@@ -1,0 +1,232 @@
+// Package status compares a stack as Compose reads it now with the containers
+// that run. It only compares: reading both sides is the caller's.
+package status
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dor1a/mizusaki/internal/compose"
+	"github.com/dor1a/mizusaki/internal/docker"
+)
+
+// Sync is whether the containers are the ones the files describe.
+type Sync string
+
+const (
+	Synced    Sync = "Synced"
+	OutOfSync Sync = "OutOfSync"
+	// Unknown is for a stack whose desired state could not be worked out.
+	Unknown Sync = "Unknown"
+)
+
+// Health is how the containers run.
+type Health string
+
+const (
+	Healthy Health = "Healthy"
+	// Completed is a container that was meant to end and did, without an error.
+	Completed   Health = "Completed"
+	Progressing Health = "Progressing"
+	Missing     Health = "Missing"
+	Degraded    Health = "Degraded"
+)
+
+// worse orders the health of a service's containers and a stack's services,
+// the one that stands for all of them last.
+var worse = []Health{Completed, Healthy, Progressing, Missing, Degraded}
+
+// Settle is how long a container without a health check has to run with no
+// restart to count as healthy.
+const Settle = 2 * time.Minute
+
+// FilesLabel set to FilesIgnore on a service keeps changes to its mounted
+// files from making it OutOfSync, for one that reads them again by itself.
+const (
+	FilesLabel  = "mizusaki.files"
+	FilesIgnore = "ignore"
+)
+
+// Service is the status of one service, and why it is not simply Synced and
+// Healthy.
+type Service struct {
+	Name   string
+	Sync   Sync
+	Health Health
+	Why    []string
+}
+
+// Stack is the status of one stack.
+type Stack struct {
+	Name   string
+	Sync   Sync
+	Health Health
+	// Services are in the order of their names.
+	Services []Service
+	// Orphans are containers of the project whose service is gone from the
+	// files. Compose leaves them running, so they do not count as OutOfSync.
+	Orphans []string
+	// Err is why the status is Unknown.
+	Err error
+}
+
+// Input is everything Compare looks at.
+type Input struct {
+	Stack   string
+	Project compose.Project
+	// Dir is the directory of the stack's Compose file, and Version the
+	// version of Compose the hashes are from.
+	Dir, Version string
+	// Containers are those of the project.
+	Containers []docker.Container
+	// Changed returns the tracked files mounted into a service that changed
+	// after a time.
+	Changed func(compose.Service, time.Time) ([]string, error)
+	// Known are the services in every profile. Those outside Project have no
+	// status of their own and are no orphans.
+	Known []string
+	Now   time.Time
+}
+
+// Compare works out the status of a stack.
+func Compare(in Input) (Stack, error) {
+	st := Stack{Name: in.Stack, Sync: Synced, Health: Completed}
+	byService := map[string][]docker.Container{}
+	for _, ct := range in.Containers {
+		byService[ct.Service] = append(byService[ct.Service], ct)
+	}
+	for _, want := range in.Project.Services {
+		s, err := in.service(want, byService[want.Name])
+		if err != nil {
+			return Stack{}, fmt.Errorf("%s: %w", want.Name, err)
+		}
+		delete(byService, want.Name)
+		if s.Sync == OutOfSync {
+			st.Sync = OutOfSync
+		}
+		st.Health = worst(st.Health, s.Health)
+		st.Services = append(st.Services, s)
+	}
+	for name, cts := range byService {
+		if slices.Contains(in.Known, name) {
+			continue
+		}
+		for _, ct := range cts {
+			st.Orphans = append(st.Orphans, ct.Name)
+		}
+	}
+	slices.Sort(st.Orphans)
+	return st, nil
+}
+
+func (in *Input) service(want compose.Service, have []docker.Container) (Service, error) {
+	s := Service{Name: want.Name, Sync: Synced, Health: Completed}
+	outOfSync := func(why string) {
+		s.Sync = OutOfSync
+		if !slices.Contains(s.Why, why) {
+			s.Why = append(s.Why, why)
+		}
+	}
+	if len(have) == 0 && want.Scale > 0 && ends(want.Restart) {
+		// stack.sh removes a container that did its work, and `up` makes it
+		// again, so a missing one is as good as one that exited 0.
+		s.Why = append(s.Why, "finished and removed, or not run yet")
+		return s, nil
+	}
+	if len(have) < want.Scale {
+		s.Health = Missing
+		outOfSync(fmt.Sprintf("%d of %d containers", len(have), want.Scale))
+	} else if len(have) > want.Scale {
+		outOfSync(fmt.Sprintf("%d containers, want %d", len(have), want.Scale))
+	}
+	for _, ct := range have {
+		if ct.Hash != want.Hash {
+			outOfSync(in.differs(ct))
+		}
+		health, why := healthOf(ct, in.Now)
+		s.Health = worst(s.Health, health)
+		if why != "" && !slices.Contains(s.Why, why) {
+			s.Why = append(s.Why, why)
+		}
+		if v, ok := want.Labels[FilesLabel]; ok {
+			if v != FilesIgnore {
+				return Service{}, fmt.Errorf("label %s has a value other than %q", FilesLabel, FilesIgnore)
+			}
+			continue
+		}
+		if ct.State != "running" {
+			// It reads its files when it starts.
+			continue
+		}
+		files, err := in.Changed(want, ct.StartedAt)
+		if err != nil {
+			return Service{}, err
+		}
+		if len(files) > 0 {
+			why := "changed since it started: " + files[0]
+			if n := len(files) - 1; n > 0 {
+				why += fmt.Sprintf(" and %d more", n)
+			}
+			outOfSync(why)
+		}
+	}
+	return s, nil
+}
+
+// differs says why a container's hash is not the one Compose gives now, as
+// far as its labels tell.
+func (in *Input) differs(ct docker.Container) string {
+	switch {
+	case ct.WorkingDir != in.Dir:
+		return fmt.Sprintf("brought up from %s, not %s", ct.WorkingDir, in.Dir)
+	case ct.ComposeVersion != in.Version:
+		return fmt.Sprintf("configuration differs; made by Compose %s, now %s", ct.ComposeVersion, in.Version)
+	}
+	return "configuration differs"
+}
+
+// ends reports whether a service with this restart setting is meant to end. A
+// service with none written may have been forgotten, so it does not count.
+func ends(restart string) bool {
+	return restart == "no" || restart == "on-failure" || strings.HasPrefix(restart, "on-failure:")
+}
+
+func healthOf(ct docker.Container, now time.Time) (Health, string) {
+	up := now.Sub(ct.StartedAt)
+	switch ct.State {
+	case "running":
+	case "exited":
+		if ct.ExitCode == 0 && (ct.RestartPolicy == "" || ends(ct.RestartPolicy)) {
+			return Completed, ""
+		}
+		return Degraded, fmt.Sprintf("exited with code %d", ct.ExitCode)
+	case "restarting":
+		return Degraded, fmt.Sprintf("restarting, %d times so far, last exit code %d", ct.RestartCount, ct.ExitCode)
+	case "created":
+		return Degraded, "created but never started"
+	default:
+		return Degraded, ct.State
+	}
+	switch {
+	case ct.Health == "healthy":
+		return Healthy, ""
+	case ct.Health == "unhealthy":
+		return Degraded, "its health check fails"
+	case ct.RestartCount > 0 && up < Settle:
+		return Degraded, fmt.Sprintf("restarted %d times, up for %s", ct.RestartCount, up.Round(time.Second))
+	case ct.Health != "":
+		return Progressing, "its health check has not passed yet"
+	case up < Settle:
+		return Progressing, fmt.Sprintf("up for %s", up.Round(time.Second))
+	}
+	return Healthy, ""
+}
+
+func worst(a, b Health) Health {
+	if slices.Index(worse, b) > slices.Index(worse, a) {
+		return b
+	}
+	return a
+}

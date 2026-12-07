@@ -1,0 +1,25 @@
+# Throwaway Docker-in-Docker daemons for `make e2e`. The tests run inside
+# them, with the docker CLI and Compose plugin each image comes with, as the
+# agent does with its host's.
+name: mizusaki-e2e
+
+x-dind: &dind
+  privileged: true
+  environment:
+    DOCKER_TLS_CERTDIR: ""
+  volumes:
+    - ../../.e2e:/e2e:ro
+  healthcheck:
+    test: ["CMD", "docker", "info"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+services:
+  # Its Compose is one the agent refuses.
+  docker24:
+    <<: *dind
+    image: docker:24-dind
+  docker29:
+    <<: *dind
+    image: docker:29-dind

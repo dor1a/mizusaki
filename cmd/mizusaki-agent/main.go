@@ -1,8 +1,9 @@
-// Command mizusaki-agent runs on each Docker host. For now it only answers
-// its health check; it will keep the clone, work out each stack's state and
-// run the wrapper script (docs/PLAN.md, M1 and M3).
+// Command mizusaki-agent runs on each Docker host. It works out the state of
+// the host's stacks; as a service it only answers its health check so far
+// (docs/PLAN.md).
 //
 //	mizusaki-agent              run the agent (configured through MIZUSAKI_AGENT_* variables)
+//	mizusaki-agent status       print whether each stack matches the checkout, and its health
 //	mizusaki-agent healthcheck  exit 0 if the local agent answers /healthz
 //	mizusaki-agent version      print the version
 package main
@@ -35,6 +36,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	commands := map[string]func() error{
 		"serve":       serve,
+		"status":      func() error { return printStatus(stdout) },
 		"healthcheck": healthcheck,
 		"version":     version,
 	}
@@ -46,7 +48,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var err error
 	switch {
 	case !ok:
-		err = fmt.Errorf("unknown command %q (use serve, healthcheck or version)", name)
+		err = fmt.Errorf("unknown command %q (use serve, status, healthcheck or version)", name)
 	case len(args) > 0:
 		err = fmt.Errorf("%s takes no arguments", name)
 	default:

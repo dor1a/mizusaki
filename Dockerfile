@@ -16,8 +16,12 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 # The binaries go in /usr/local/bin, on the default PATH, so docker exec can
 # run them by name.
-FROM scratch AS agent
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+#
+# The agent runs docker, git and the repository's wrapper script, which is
+# bash. There is no Compose plugin on purpose: it has to be the host's own,
+# mounted in, since another version gives the same stack another hash.
+FROM alpine:3.23 AS agent
+RUN apk add --no-cache bash ca-certificates docker-cli git tzdata
 COPY --from=build /out/mizusaki-agent /usr/local/bin/mizusaki-agent
 USER 65532:65532
 ENV MIZUSAKI_AGENT_LISTEN=:7788

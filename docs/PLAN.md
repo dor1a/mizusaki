@@ -1,6 +1,6 @@
 # Plan
 
-Draft. Only M0, the skeleton, is built. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 and M1 are built: the agent can print the state of a host's stacks, and changes nothing yet. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -29,8 +29,8 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R1 | mizusaki deploys with the same command and from the same checkout path a person uses (the repository's own wrapper script, run in the clone on that host). The result of a sync and of a manual run is the same, so falling back to the manual way never recreates containers. The command is `./stack.sh <stack> up -d`, with `--remove-orphans` when prune is on. Never the bare `./stack.sh up`, which pulls every stack's images and would step on hikifune |
 | R2 | The Git repository that already holds the Compose files is the GitOps repository, as it is. It is not split or renamed. mizusaki's own settings go in one directory in it (for example `.cd/`) |
 | R3 | An application is one stack on one host. An application set makes them from the `<host>/<stack>` directories. Stacks deploy in the order of their tier numbers, like sync waves |
-| R4 | Desired state: `docker compose config --hash` plus a hash of the contents of the mounted files Git tracks (`git ls-files` under each bind-mount source). Files an app writes into its own config directory (homepage's logs) and the host `.env` stay out; the `.env` values already reach `config --hash`. Live state: the `com.docker.compose.config-hash` label and the state of the containers. An application is Synced or OutOfSync |
-| R5 | Health: a container's health check when it has one. Without one, a container that keeps running for 2 minutes with no restart is Healthy, one that keeps restarting or exits non-zero is Degraded, one with `restart: no` that exited 0 is Completed, and a missing one is Missing. Chosen services can add an HTTP or TCP check with a label |
+| R4 | Desired state: `docker compose config --hash` plus a hash of the contents of the mounted files Git tracks (`git ls-files` under each bind-mount source). Files an app writes into its own config directory (homepage's logs) and the host `.env` stay out; the `.env` values already reach `config --hash`. Live state: the `com.docker.compose.config-hash` label and the state of the containers. An application is Synced or OutOfSync, and Unknown when its desired state cannot be worked out. Until the agent records what it deployed (M3), a tracked file written after the container started stands in for the hash of the mounted files. The label `mizusaki.files: ignore` leaves them out for a service that reads them again by itself |
+| R5 | Health: a container's health check when it has one. Without one, a container that keeps running for 2 minutes with no restart is Healthy, one that keeps restarting or exits non-zero is Degraded, one with `restart: no` or `on-failure` that exited 0 is Completed, and a missing one is Missing. A missing one whose service says `restart: no` or `on-failure` is Completed too, since the wrapper removes init containers that are done. Chosen services can add an HTTP or TCP check with a label |
 | R6 | Manual and automatic sync, self-heal, prune, a history of deploys, and rollback. Prune is off by default |
 | R7 | One server and one agent per Docker host, as in hikifune. The agent keeps the clone and runs the wrapper, since the sources of bind mounts have to be on that host |
 | R8 | The server keeps no state of its own. Applications, projects, options and sync windows live in Git; the deploy history and paused applications live with the agents; status is worked out on each request. A second server can run next to the first |
@@ -48,6 +48,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R20 | The server dials each agent, as hikifune does (its R26). Each agent has its own token and listens on a tailnet or LAN address, and both sides check the protocol version when they connect. The tailnet provides the encryption |
 | R21 | Web UI sign-in works as in hikifune (its R33): OpenID Connect with PKCE inside the app, and `MIZUSAKI_AUTH` is required, `oidc` or `none`. The first server signs people in through the identity provider. A second server is reached over the tailnet only and runs with `none`, since sign-in through the provider would depend on the host the provider runs on |
 | R22 | An agent keeps its deploy history as JSON files in its data directory, the last N deploys of each stack, the way hikifune's server keeps its state (its R27) |
+| R23 | The agent runs the host's own Compose plugin, mounted into its container, from the path people bring stacks up from, and passes it only the variables named in a setting and those the docker command itself needs (`PATH`, `HOME`, `PWD` and the `DOCKER_*` ones for the connection). The configuration hash depends on all three (see "What the hash depends on"). Compose has to be 5.5 or newer. A variable the files use that has no value makes the stack Unknown: Compose would go on with an empty string |
 
 ### Proposed
 
@@ -63,6 +64,18 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | -- | -- |
 | Canary and blue-green deployments | Out of scope for a few hosts |
 | Deploying from a copy of the repository other than the host's checkout | Breaks R1 |
+
+## What the hash depends on
+
+Measured for M1, with the same files each time:
+
+| What differs | Effect on `docker compose config --hash` |
+| -- | -- |
+| The version of Compose | The hash of a service with an `env_file`, mounts and `depends_on` was different in 2.29, in 2.33 to 2.40 and in 5.8. An agent with its own Compose would find such stacks OutOfSync, and a sync would recreate their containers |
+| A Compose older than 5.5 | It leaves out what `env_file` brings in, so the hash is not the one the same Compose labels the container with |
+| The path | Relative mounts are hashed as absolute paths, and a symlink is not resolved. On a host where people use `/docker/compose`, a symlink into the clone, the path in the clone gave 16 of 34 services another hash |
+| The environment | A variable in the shell wins over `.env`. Three services on that host read `HOST`, which only the login shell exported |
+| The contents of a mounted file | None, which is why R4 looks at the files as well |
 
 ## With hikifune
 
@@ -91,8 +104,15 @@ Done when: CI passes on `dev` and both images build for amd64 and arm64.
 - The agent keeps a clone, finds its stacks, and works out each stack's desired hash (R4).
 - It reads the live state from the containers' labels and states, and the health (R5).
 - `mizusaki-agent status` prints every stack as Synced or OutOfSync and its health. Nothing is changed.
+- It compares the checkout as it is. How far that is behind its upstream is printed as of the last fetch.
 
-Done when: the status matches what a person finds by hand on one host.
+Done when:
+
+1. On one host, the services it calls OutOfSync are the ones `docker compose create --dry-run` would create or recreate, apart from init containers that are done. Changes to mounted files, which Compose does not see, are judged by R4.
+2. Integration tests change the Compose file, an env file, the host `.env` and a mounted file, and remove, stop, break and crash containers, and find the right status each time.
+3. Running it leaves the containers and the checkout as they were.
+
+Left for later: the HTTP and TCP checks of R5 (M2, which settles what the agent can reach), and a mounted file that a pull deletes (M3, with the recorded hash).
 
 ### M2. Server and web UI, read only
 
