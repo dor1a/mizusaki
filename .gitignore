@@ -1,0 +1,5 @@
+/mizusaki
+/mizusaki-agent
+/dist/
+*.test
+.env

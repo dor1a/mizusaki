@@ -9,7 +9,7 @@
 </div>
 
 > [!NOTE]
-> This is a draft. Nothing is built yet. [The plan](docs/PLAN.md) has the design decisions so far and the open questions.
+> This is a draft. Only the skeleton is built: both binaries start and answer a health check, and nothing else works yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
 
 ## What it will do
 
@@ -32,6 +32,17 @@ mizusaki is meant to run next to [hikifune](https://github.com/dor1a/hikifune), 
 | Leaves alone | Image updates: the tags stay in Git and hikifune swaps the images | Configuration: it copies everything but the image |
 
 A sync window keeps mizusaki from syncing while hikifune runs its updates.
+
+## Configuration
+
+Both binaries read their settings from environment variables. [.env.example](.env.example) lists them.
+
+| Variable | Default | Sets |
+| -- | -- | -- |
+| `MIZUSAKI_LISTEN` | `:7787` | The address the server listens on |
+| `MIZUSAKI_AGENT_LISTEN` | `:7788` | The address the agent listens on |
+
+A listen address is `host:port`, and the port must be a number from 1 to 65535. The image has no `/etc/services` to look up a port name such as `http-alt` in. Port 0 is refused as well, since the `healthcheck` command probes the port written in the address.
 
 ## Name
 

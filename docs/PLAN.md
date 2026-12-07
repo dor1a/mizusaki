@@ -1,6 +1,6 @@
 # Plan
 
-Draft. Nothing is built yet. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. Only M0, the skeleton, is built. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 

@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+# Two targets from one build: "agent" and "server" (the default). Both binaries
+# carry the same version, which the server will check against each agent.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+COPY go.* ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath \
+      -ldflags "-s -w -X github.com/dor1a/mizusaki/internal/buildinfo.Version=${VERSION}" \
+      -o /out/ ./cmd/...
+
+# The binaries go in /usr/local/bin, on the default PATH, so docker exec can
+# run them by name.
+FROM scratch AS agent
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/mizusaki-agent /usr/local/bin/mizusaki-agent
+USER 65532:65532
+ENV MIZUSAKI_AGENT_LISTEN=:7788
+EXPOSE 7788
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/usr/local/bin/mizusaki-agent", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/mizusaki-agent"]
+
+# The server keeps no state of its own (R8), so it has no data directory.
+FROM scratch AS server
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/mizusaki /usr/local/bin/mizusaki
+USER 65532:65532
+ENV MIZUSAKI_LISTEN=:7787
+EXPOSE 7787
+HEALTHCHECK --interval=30s --timeout=5s CMD ["/usr/local/bin/mizusaki", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/mizusaki"]
