@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadConfig(t *testing.T) {
@@ -21,6 +22,13 @@ func TestLoadConfig(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
+	repo := func(url string, more ...string) map[string]string {
+		env := map[string]string{"MIZUSAKI_AGENT_DIR": "/a", "MIZUSAKI_AGENT_CLONE_DIR": "/a", "MIZUSAKI_AGENT_REPO": url}
+		for i := 0; i < len(more); i += 2 {
+			env[more[i]] = more[i+1]
+		}
+		return env
+	}
 	for _, c := range []struct {
 		name string
 		env  map[string]string
@@ -31,13 +39,27 @@ func TestLoadConfig(t *testing.T) {
 		{"relative", map[string]string{"MIZUSAKI_AGENT_DIR": "compose"}, Config{}, "must be an absolute path"},
 		{"not there", map[string]string{"MIZUSAKI_AGENT_DIR": "/nope"}, Config{}, "MIZUSAKI_AGENT_DIR:"},
 		{"a symlink stays as written", map[string]string{"MIZUSAKI_AGENT_DIR": link + "/", "MIZUSAKI_AGENT_COMPOSE_ENV": "HOST, TZ"},
-			Config{Dir: link, CloneDir: real, Pass: []string{"HOST", "TZ"}}, ""},
-		{"both given", map[string]string{"MIZUSAKI_AGENT_DIR": "/a", "MIZUSAKI_AGENT_CLONE_DIR": "/b/h1/"}, Config{Dir: "/a", CloneDir: "/b/h1", Pass: []string{}}, ""},
+			Config{Dir: link, CloneDir: real, Pass: []string{"HOST", "TZ"}, Branch: "main", Data: "/data", Poll: 3 * time.Minute}, ""},
+		{"both given", map[string]string{"MIZUSAKI_AGENT_DIR": "/a", "MIZUSAKI_AGENT_CLONE_DIR": "/b/h1/"}, Config{Dir: "/a", CloneDir: "/b/h1", Pass: []string{}, Branch: "main", Data: "/data", Poll: 3 * time.Minute}, ""},
+		{"a repository", repo("git@example.com:me/stacks.git", "MIZUSAKI_AGENT_BRANCH", "prod/x", "MIZUSAKI_AGENT_DATA", "/d", "MIZUSAKI_AGENT_POLL", "30s"),
+			Config{Dir: "/a", CloneDir: "/a", Pass: []string{}, Repo: "git@example.com:me/stacks.git", Branch: "prod/x", Data: "/d", Poll: 30 * time.Second}, ""},
+		{"a user in an ssh URL", repo("ssh://git@example.com/me/stacks.git"),
+			Config{Dir: "/a", CloneDir: "/a", Pass: []string{}, Repo: "ssh://git@example.com/me/stacks.git", Branch: "main", Data: "/data", Poll: 3 * time.Minute}, ""},
+		{"a password in the URL", repo("https://me:hunter2@example.com/stacks.git"), Config{}, "must not hold a password or a token"},
+		{"a token in the URL", repo("https://hunter2@example.com/stacks.git"), Config{}, "must not hold a password or a token"},
+		{"a token in the query", repo("https://example.com/stacks.git?token=hunter2"), Config{}, "must not hold a password or a token"},
+		{"an option for a URL", repo("--upload-pack=hunter2"), Config{}, "is not the URL of a repository"},
+		{"a URL that is none", repo("https://me:hunter2@exa mple.com/"), Config{}, "is not the URL of a repository"},
+		{"an option for a branch", repo("r", "MIZUSAKI_AGENT_BRANCH", "-x"), Config{}, "is not the name of a branch"},
+		{"a range for a branch", repo("r", "MIZUSAKI_AGENT_BRANCH", "a..b"), Config{}, "is not the name of a branch"},
+		{"a relative data directory", repo("r", "MIZUSAKI_AGENT_DATA", "data"), Config{}, "MIZUSAKI_AGENT_DATA must be an absolute path"},
+		{"polling all the time", repo("r", "MIZUSAKI_AGENT_POLL", "1s"), Config{}, "MIZUSAKI_AGENT_POLL"},
+		{"polling without a unit", repo("r", "MIZUSAKI_AGENT_POLL", "30"), Config{}, "MIZUSAKI_AGENT_POLL"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := LoadConfig(func(name string) (string, bool) { v, ok := c.env[name]; return v, ok })
 			if c.err != "" {
-				if err == nil || !strings.Contains(err.Error(), c.err) {
+				if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "hunter2") {
 					t.Errorf("got %v, want %q", err, c.err)
 				}
 				return

@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1
-# Two targets from one build: "agent" and "server" (the default). Both binaries
-# carry the same version, which the server will check against each agent.
+# Two targets from one build: "agent" and "server" (the default).
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
@@ -23,6 +22,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 FROM alpine:3.23 AS agent
 RUN apk add --no-cache bash ca-certificates docker-cli git tzdata
 COPY --from=build /out/mizusaki-agent /usr/local/bin/mizusaki-agent
+# The agent's own copy of the repository goes in /data.
+RUN install -d -o 65532 -g 65532 -m 0700 /data
 USER 65532:65532
 ENV MIZUSAKI_AGENT_LISTEN=:7788
 EXPOSE 7788

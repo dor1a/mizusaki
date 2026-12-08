@@ -1,0 +1,13 @@
+services:
+  proxy:
+    image: busybox:1.37
+    command: ["httpd", "-f", "-h", "/www"]
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: "./proxy"
+        target: "/www"
+        read_only: true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s

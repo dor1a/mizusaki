@@ -1,0 +1,23 @@
+services:
+  web:
+    image: busybox:1.37
+    command: ["sleep", "1000000"]
+    restart: unless-stopped
+    environment:
+      RELEASE: "1"
+      DB_PASSWORD: ${DB_PASSWORD}
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 5s
+  worker:
+    image: busybox:1.37
+    command: ["sleep", "1000000"]
+    restart: unless-stopped
+  feed:
+    image: busybox:1.37
+    command: ["sleep", "1000000"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "false"]
+      interval: 5s
+      retries: 1

@@ -103,6 +103,10 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 
 var stackName = regexp.MustCompile(`^[0-9][0-9]-`)
 
+// IsStack reports whether a directory of this name can be a stack: it starts
+// with a two-digit tier.
+func IsStack(name string) bool { return stackName.MatchString(name) }
+
 // Stacks lists the stacks in Dir in the order they are brought up: the
 // directories that start with a two-digit tier and hold a Compose file.
 func (c *Client) Stacks() ([]string, error) {
@@ -112,7 +116,7 @@ func (c *Client) Stacks() ([]string, error) {
 	}
 	var stacks []string
 	for _, e := range entries {
-		if !stackName.MatchString(e.Name()) {
+		if !IsStack(e.Name()) {
 			continue
 		}
 		info, err := os.Stat(filepath.Join(c.Dir, e.Name(), File))

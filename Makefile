@@ -48,3 +48,37 @@ e2e:
 
 e2e-down:
 	$(E2E) down -v
+
+LOCAL     = docker compose -f deploy/local/compose.yaml
+
+.PHONY: local local-down
+
+# The whole thing on one machine, at http://127.0.0.1:7787: two throwaway
+# Docker hosts, their agents and the server (deploy/local). To follow a change
+# on its way, run the steps of deploy/local/try.sh in a host:
+#
+#	make local-alpha-change  a change to alpha's 50-apps arrives in Git
+#	make local-alpha-pull    someone pulls on alpha
+#	make local-alpha-up      someone brings alpha's stacks up
+local: local-down
+	docker build -q --target server --build-arg VERSION=$(VERSION) -t mizusaki:local .
+	docker build -q --target agent --build-arg VERSION=$(VERSION) -t mizusaki-agent:local .
+	$(LOCAL) up -d --wait alpha beta
+	$(LOCAL) exec -T alpha /local/seed.sh
+	$(LOCAL) exec -T alpha /local/setup.sh
+	$(LOCAL) exec -T beta /local/setup.sh
+	$(LOCAL) exec -T alpha /local/try.sh change
+	$(LOCAL) exec -T beta /local/try.sh new
+	$(LOCAL) exec -T beta /local/try.sh file
+	$(LOCAL) exec -T beta /local/try.sh orphan
+	$(LOCAL) up -d --wait
+	@echo "open http://127.0.0.1:7787"
+
+local-alpha-%:
+	@$(LOCAL) exec -T alpha /local/try.sh $*
+
+local-beta-%:
+	@$(LOCAL) exec -T beta /local/try.sh $*
+
+local-down:
+	$(LOCAL) down -v --remove-orphans

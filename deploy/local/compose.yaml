@@ -1,0 +1,86 @@
+# A place to try mizusaki on one machine (`make local`): two throwaway Docker
+# hosts with example stacks, a Git repository they are cloned from, the agents
+# and the server. Nothing here touches the Docker it runs on.
+name: mizusaki-local
+
+x-host: &host
+  image: docker:29-dind
+  privileged: true
+  environment:
+    DOCKER_TLS_CERTDIR: ""
+  healthcheck:
+    test: ["CMD", "docker", "info"]
+    interval: 2s
+    timeout: 5s
+    retries: 30
+
+# As on a real host, the agent runs the host's own Compose plugin and sees the
+# checkout at the path people use. DOCKER_CONFIG is where setup.sh puts the
+# plugin. It runs as root because the files here are root's.
+x-agent: &agent
+  image: mizusaki-agent:local
+  user: "0:0"
+  read_only: true
+
+x-agent-env: &agent-env
+  DOCKER_HOST: tcp://127.0.0.1:2375
+  DOCKER_CONFIG: /docker/cli
+  MIZUSAKI_AGENT_DIR: /docker/compose
+  MIZUSAKI_AGENT_REPO: /srv/compose-stack.git
+  MIZUSAKI_AGENT_POLL: 10s
+
+services:
+  alpha:
+    <<: *host
+    hostname: alpha
+    volumes:
+      - alpha-docker:/docker
+      - git:/srv
+      - .:/local:ro
+  beta:
+    <<: *host
+    hostname: beta
+    volumes:
+      - beta-docker:/docker
+      - git:/srv
+      - .:/local:ro
+
+  alpha-agent:
+    <<: *agent
+    network_mode: service:alpha
+    environment:
+      <<: *agent-env
+      MIZUSAKI_AGENT_TOKEN: local-alpha-0123456789abcdef0123456789
+    volumes:
+      - alpha-docker:/docker:ro
+      - alpha-data:/data
+      - git:/srv:ro
+  beta-agent:
+    <<: *agent
+    network_mode: service:beta
+    environment:
+      <<: *agent-env
+      MIZUSAKI_AGENT_TOKEN: local-beta-0123456789abcdef0123456789
+    volumes:
+      - beta-docker:/docker:ro
+      - beta-data:/data
+      - git:/srv:ro
+
+  server:
+    image: mizusaki:local
+    read_only: true
+    ports:
+      - "127.0.0.1:7787:7787"
+    environment:
+      MIZUSAKI_AUTH: none
+      MIZUSAKI_AGENTS: alpha=http://alpha:7788,beta=http://beta:7788
+      MIZUSAKI_TOKEN_ALPHA: local-alpha-0123456789abcdef0123456789
+      MIZUSAKI_TOKEN_BETA: local-beta-0123456789abcdef0123456789
+      TZ: ${TZ:-Asia/Seoul}
+
+volumes:
+  git:
+  alpha-docker:
+  alpha-data:
+  beta-docker:
+  beta-data:

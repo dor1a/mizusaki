@@ -9,7 +9,7 @@
 </div>
 
 > [!NOTE]
-> This is a draft. The agent can print the state of a host's stacks. The server only answers a health check, and nothing is deployed yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
+> This is a draft. The web UI shows the state of every host's stacks, and nothing is deployed yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
 
 ## What it will do
 
@@ -35,7 +35,19 @@ A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
 ## What works now
 
-`mizusaki-agent status` compares the stacks in a host's checkout with the containers that run, and changes neither:
+The server asks the agent on each host and shows every stack: whether it matches Git, how its containers run, and why not if so. A change shows once it is in Git, before anyone pulls it, with its commits and the diff. Agents fetch into a copy of their own, so the checkout and the containers stay as they are.
+
+To try it on one machine, with two throwaway Docker hosts that run inside containers:
+
+```sh
+make local                # then open http://127.0.0.1:7787
+make local-alpha-change   # a change to a stack of alpha arrives in Git
+make local-alpha-pull     # someone pulls it on alpha
+make local-alpha-up       # someone brings the stacks up
+make local-down
+```
+
+On a host, `mizusaki-agent status` prints the same. It compares the stacks in a host's checkout with the containers that run, and changes neither:
 
 ```
 /docker/compose, Compose 5.6.1
@@ -76,8 +88,22 @@ Both binaries read their settings from environment variables. [.env.example](.en
 | Variable | Default | Sets |
 | -- | -- | -- |
 | `MIZUSAKI_LISTEN` | `:7787` | The address the server listens on |
+| `MIZUSAKI_AGENTS` | | The agents, separated by commas: `web1=http://100.64.0.1:7788,web2=http://100.64.0.2:7788`. A name has lowercase letters, digits and hyphens |
+| `MIZUSAKI_TOKEN_<NAME>` | | The token of each agent, with its name in upper case and `_` for `-`: `MIZUSAKI_TOKEN_WEB1` |
+| `MIZUSAKI_AUTH` | | Required. `oidc` signs people in through an OpenID Connect provider. `none` has no sign-in, for a server only those who may see it can reach |
+| `MIZUSAKI_PUBLIC_URL` | | For `oidc`: where browsers reach the server. The provider sends them back to `/oauth/callback` there, and to `/signed-out` after a sign-out |
+| `MIZUSAKI_OIDC_ISSUER`, `MIZUSAKI_OIDC_CLIENT_ID`, `MIZUSAKI_OIDC_CLIENT_SECRET` | | For `oidc`: the provider and the client |
+| `MIZUSAKI_OIDC_ALLOWED_GROUP` | `mizusaki-users` | The group a person has to be in |
+| `MIZUSAKI_OIDC_GROUPS_CLAIM` | `groups` | The claim of the ID token that lists the groups |
+| `MIZUSAKI_OIDC_SCOPES` | `openid profile email` | The scopes to ask for |
+| `MIZUSAKI_SESSION_KEY` | | For `oidc`: signs the session cookies, at least 32 bytes |
 | `MIZUSAKI_AGENT_LISTEN` | `:7788` | The address the agent listens on |
-| `MIZUSAKI_AGENT_DIR` | | The directory with the host's stacks, written as you write it when you bring one up. `status` needs it |
+| `MIZUSAKI_AGENT_DIR` | | The directory with the host's stacks, written as you write it when you bring one up. Required |
+| `MIZUSAKI_AGENT_TOKEN` | | What the server has to send, at least 32 characters. Required, except for `status` |
+| `MIZUSAKI_AGENT_REPO` | | The URL of the repository to follow, without a password or token in it. Without it, a change shows only once the checkout has it |
+| `MIZUSAKI_AGENT_BRANCH` | `main` | The branch to follow |
+| `MIZUSAKI_AGENT_POLL` | `3m` | How often to fetch, at least `10s` |
+| `MIZUSAKI_AGENT_DATA` | `/data` | Where the agent keeps its own copy of the repository. The user the agent runs as has to be able to write there |
 | `MIZUSAKI_AGENT_CLONE_DIR` | `MIZUSAKI_AGENT_DIR` with symlinks resolved | The same directory by its path in the clone. Set it in a container, which cannot see that a mounted directory is a symlink on the host |
 | `MIZUSAKI_AGENT_COMPOSE_ENV` | | Names of variables to pass on to Compose from the agent's environment, separated by commas, for Compose files that read one your shell exports. Besides these, Compose gets only what the docker command needs: `PATH`, `HOME`, `PWD` and the `DOCKER_*` variables that say where Docker is |
 

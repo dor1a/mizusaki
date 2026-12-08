@@ -1,5 +1,5 @@
-// Command mizusaki is the server. For now it only answers its health check;
-// it will dial the agents and serve the web UI (docs/PLAN.md, M2).
+// Command mizusaki is the server: it dials the agents and serves the web UI,
+// which only shows things so far (docs/PLAN.md).
 //
 //	mizusaki              run the server (configured through MIZUSAKI_* variables)
 //	mizusaki healthcheck  exit 0 if the local server answers /healthz
@@ -8,17 +8,22 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	_ "time/tzdata" // TZ works in an image without zoneinfo
+
+	"github.com/dor1a/mizusaki/internal/auth"
 	"github.com/dor1a/mizusaki/internal/buildinfo"
 	"github.com/dor1a/mizusaki/internal/httpd"
+	"github.com/dor1a/mizusaki/internal/web"
 )
 
 const defaultListen = ":7787"
@@ -65,6 +70,14 @@ func listenAddr() string {
 	return defaultListen
 }
 
+// env reads a variable, or def when it is empty.
+func env(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
 func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -72,10 +85,24 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("MIZUSAKI_LISTEN: %w", err)
 	}
-	mux := http.NewServeMux()
-	httpd.Health(mux)
-	slog.Info("mizusaki listening", "addr", ln.Addr().String(), "version", buildinfo.Version)
-	return httpd.Serve(ctx, ln, mux)
+	defer ln.Close()
+	agents, agentsErr := loadAgents(env)
+	settings, authErr := loadAuth(env)
+	if err := errors.Join(agentsErr, authErr); err != nil {
+		return err
+	}
+	config := web.Config{Agents: agents, Version: buildinfo.Version, Log: slog.Default()}
+	if settings != nil {
+		config.Auth = auth.New(*settings, slog.Default())
+	} else {
+		slog.Warn("MIZUSAKI_AUTH=none: the web UI has no sign-in; listen only where those who may see it can reach it")
+	}
+	pages, err := web.New(config)
+	if err != nil {
+		return err
+	}
+	slog.Info("mizusaki listening", "addr", ln.Addr().String(), "version", buildinfo.Version, "agents", len(agents))
+	return httpd.Serve(ctx, ln, pages.Handler())
 }
 
 func healthcheck() error {

@@ -1,6 +1,5 @@
 // Command mizusaki-agent runs on each Docker host. It works out the state of
-// the host's stacks; as a service it only answers its health check so far
-// (docs/PLAN.md).
+// the host's stacks for the server, and changes nothing so far (docs/PLAN.md).
 //
 //	mizusaki-agent              run the agent (configured through MIZUSAKI_AGENT_* variables)
 //	mizusaki-agent status       print whether each stack matches the checkout, and its health
@@ -13,12 +12,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/agent"
 	"github.com/dor1a/mizusaki/internal/buildinfo"
 	"github.com/dor1a/mizusaki/internal/httpd"
 )
@@ -75,10 +74,32 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("MIZUSAKI_AGENT_LISTEN: %w", err)
 	}
-	mux := http.NewServeMux()
-	httpd.Health(mux)
-	slog.Info("mizusaki-agent listening", "addr", ln.Addr().String(), "version", buildinfo.Version)
-	return httpd.Serve(ctx, ln, mux)
+	defer ln.Close()
+	config, err := agent.LoadConfig(os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	a, err := agent.New(config, os.LookupEnv)
+	if err != nil {
+		return err
+	}
+	api, err := agent.NewAPI(a, config, os.Getenv("MIZUSAKI_AGENT_TOKEN"), slog.Default())
+	if err != nil {
+		return err
+	}
+	if config.Repo == "" {
+		slog.Warn("MIZUSAKI_AGENT_REPO is not set: changes in Git show only once the checkout has them")
+	}
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		api.Follow(ctx)
+	}()
+	slog.Info("mizusaki-agent listening", "addr", ln.Addr().String(), "version", buildinfo.Version, "dir", config.Dir)
+	err = httpd.Serve(ctx, ln, api.Handler())
+	stop()
+	<-followed
+	return err
 }
 
 func healthcheck() error {

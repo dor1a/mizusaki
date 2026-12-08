@@ -134,7 +134,8 @@ func TestCompareFiles(t *testing.T) {
 
 func TestCompareStack(t *testing.T) {
 	in := input(compose.Service{Name: "web", Hash: "h", Scale: 1}, container(nil),
-		container(func(c *docker.Container) { c.Name, c.Service = "s-old-1", "old" }),
+		container(func(c *docker.Container) { c.ID, c.Name, c.Service = "0123456789abcdef", "s-old-1", "old" }),
+		container(func(c *docker.Container) { c.ID, c.Name, c.Service = "fedcba9876543210", "s-former-1", "former" }),
 		container(func(c *docker.Container) { c.Name, c.Service = "s-batch-1", "batch" }))
 	in.Project.Services = append(in.Project.Services, compose.Service{Name: "gone", Hash: "g", Restart: "always", Scale: 1},
 		compose.Service{Name: "init", Hash: "i", Restart: "no", Scale: 1})
@@ -143,7 +144,7 @@ func TestCompareStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Sync != OutOfSync || st.Health != Missing || !reflect.DeepEqual(st.Orphans, []string{"s-old-1"}) {
+	if st.Sync != OutOfSync || st.Health != Missing || !reflect.DeepEqual(st.Orphans, []Orphan{{"fedcba987654", "former"}, {"0123456789ab", "old"}}) {
 		t.Errorf("got %s %s, orphans %q", st.Sync, st.Health, st.Orphans)
 	}
 }

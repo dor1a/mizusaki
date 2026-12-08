@@ -1,0 +1,417 @@
+// Package web serves the server's pages: the applications of every host, and
+// one application with its services and what Git has for it that the host
+// does not. Nothing on them changes anything.
+//
+// A page comes without the state, and each host's part of it loads by itself
+// with HTMX, so a host that does not answer holds up no other.
+package web
+
+import (
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/dor1a/mizusaki/internal/auth"
+	"github.com/dor1a/mizusaki/internal/httpd"
+	"github.com/dor1a/mizusaki/internal/protocol"
+	"github.com/dor1a/mizusaki/internal/server"
+	"github.com/dor1a/mizusaki/internal/status"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// Config is what the pages need.
+type Config struct {
+	// Agents are in the order their hosts are shown in.
+	Agents []*server.Agent
+	// Auth puts the pages behind sign-in; nil leaves access to the network.
+	Auth    *auth.Auth
+	Version string
+	Log     *slog.Logger
+}
+
+// Server renders the pages.
+type Server struct {
+	cfg Config
+	tpl *template.Template
+	now func() time.Time
+}
+
+// New parses the templates.
+func New(cfg Config) (*Server, error) {
+	s := &Server{cfg: cfg, now: time.Now}
+	tpl, err := template.New("").Funcs(template.FuncMap{
+		"asset": func(name string) string { return "/static/" + name + "?v=" + url.QueryEscape(cfg.Version) },
+		"seg":   url.PathEscape,
+		"short": func(commit string) string { return commit[:min(7, len(commit))] },
+		"local": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") },
+		"ago":   s.ago,
+		"class": class,
+		"many":  many,
+	}).ParseFS(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	s.tpl = tpl
+	if cfg.Auth != nil {
+		cfg.Auth.OnErr = s.authError
+	}
+	return s, nil
+}
+
+// Handler returns the routes. With sign-in on, only /healthz, the static files
+// and the sign-in routes are open.
+func (s *Server) Handler() http.Handler {
+	app := http.NewServeMux()
+	app.HandleFunc("GET /{$}", s.home)
+	app.HandleFunc("GET /hosts/{host}", s.host)
+	app.HandleFunc("GET /apps/{host}/{app}", s.app)
+	app.HandleFunc("GET /apps/{host}/{app}/status", s.appStatus)
+	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
+
+	static, _ := fs.Sub(staticFS, "static")
+	mux := http.NewServeMux()
+	httpd.Health(mux)
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	if a := s.cfg.Auth; a != nil {
+		mux.HandleFunc("GET /login", a.Login)
+		mux.HandleFunc("GET /oauth/callback", a.Callback)
+		mux.HandleFunc("GET /logout", a.Logout)
+		mux.HandleFunc("GET /signed-out", s.signedOut)
+		mux.Handle("/", a.Require(app))
+	} else {
+		mux.Handle("/", app)
+	}
+	return securityHeaders(mux)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		if !strings.HasPrefix(r.URL.Path, "/static/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// page is what every page template gets.
+type page struct {
+	Page, Title, Version string
+	User                 *auth.User
+	Initial              string
+	// Hosts are the names in the sidebar; Host and App are what the page is
+	// about.
+	Hosts     []string
+	Host, App string
+	Notice    notice
+}
+
+func (s *Server) newPage(r *http.Request, name, title string) page {
+	p := page{Page: name, Title: title, User: auth.UserFrom(r.Context())}
+	if p.User != nil {
+		p.Initial = initial(p.User.Name)
+	}
+	for _, a := range s.cfg.Agents {
+		p.Hosts = append(p.Hosts, a.Name)
+	}
+	return p
+}
+
+// initial is the first letter or digit of name in upper case.
+func initial(name string) string {
+	for _, r := range name {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return string(unicode.ToUpper(r))
+		}
+	}
+	return "?"
+}
+
+func (s *Server) render(w http.ResponseWriter, code int, name string, data any) {
+	if p, ok := data.(page); ok {
+		p.Version = s.cfg.Version
+		data = p
+	}
+	var b strings.Builder
+	if err := s.tpl.ExecuteTemplate(&b, name, data); err != nil {
+		s.cfg.Log.Error("render", "template", name, "err", err)
+		http.Error(w, "the page could not be rendered", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(code)
+	fmt.Fprint(w, b.String())
+}
+
+// agent finds the host a request is about, and answers 404 when there is none.
+func (s *Server) agent(w http.ResponseWriter, r *http.Request) *server.Agent {
+	for _, a := range s.cfg.Agents {
+		if a.Name == r.PathValue("host") {
+			return a
+		}
+	}
+	p := s.newPage(r, "notice", "Not found")
+	p.Notice = notice{Title: "Not found", Text: "There is no host of that name.", Home: true}
+	s.render(w, http.StatusNotFound, "notice", p)
+	return nil
+}
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	s.render(w, http.StatusOK, "home", s.newPage(r, "home", ""))
+}
+
+// hostView is one host's part of the home page.
+type hostView struct {
+	Name   string
+	Report protocol.Report
+	Apps   []appRow
+	// These count its applications that need a look.
+	OutOfSync, Unhealthy, Unknown int
+	Err                           string
+}
+
+// Bad tells whether the host itself has a problem, whatever its applications
+// are like.
+func (v hostView) Bad() bool { return v.Err != "" || sourceIssue(v.Report.Source) != "" }
+
+// SourceIssue is why the host may not show what Git has.
+func (v hostView) SourceIssue() string { return sourceIssue(v.Report.Source) }
+
+type appRow struct {
+	status.Stack
+	Notes []string
+	More  int
+}
+
+// maxNotes is how many notes a row shows; the application's page has them all.
+const maxNotes = 3
+
+func (s *Server) host(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	v := hostView{Name: a.Name}
+	report, err := a.Status(r.Context())
+	if err != nil {
+		if r.Context().Err() == nil {
+			s.cfg.Log.Warn("agent", "host", a.Name, "err", err)
+		}
+		v.Err = err.Error()
+		s.render(w, http.StatusOK, "host", v)
+		return
+	}
+	v.Report = report
+	for _, st := range report.Stacks {
+		row := appRow{Stack: st, Notes: notes(st)}
+		if n := len(row.Notes); n > maxNotes {
+			row.Notes, row.More = row.Notes[:maxNotes], n-maxNotes
+		}
+		switch st.Sync {
+		case status.OutOfSync:
+			v.OutOfSync++
+		case status.Unknown:
+			v.Unknown++
+		}
+		if st.Health == status.Degraded || st.Health == status.Missing {
+			v.Unhealthy++
+		}
+		v.Apps = append(v.Apps, row)
+	}
+	s.render(w, http.StatusOK, "host", v)
+}
+
+// notes say why an application needs a look.
+func notes(st status.Stack) []string {
+	var list []string
+	if st.Err != "" {
+		list = append(list, st.Err)
+	}
+	if p := st.Pending; p != nil {
+		what := many(len(p.Files), "file") + " changed in Git, not on the host yet"
+		if st.New {
+			what = "new in Git, not on the host yet"
+		}
+		list = append(list, what)
+	}
+	for _, sv := range st.Services {
+		if sv.Sync == status.Synced && (sv.Health == status.Healthy || sv.Health == status.Completed) {
+			continue
+		}
+		list = append(list, sv.Name+": "+strings.Join(sv.Why, "; "))
+	}
+	if n := len(st.Orphans); n > 0 {
+		list = append(list, many(n, "container")+" of a service that is not in the files")
+	}
+	return list
+}
+
+// sourceIssue is why the state may not be up to date with Git.
+func sourceIssue(src *protocol.Source) string {
+	switch {
+	case src == nil:
+		return ""
+	case src.Fetched.Err != "":
+		return "The last fetch from Git failed: " + src.Fetched.Err
+	case src.Err != "":
+		return "Git: " + src.Err
+	}
+	return ""
+}
+
+func (s *Server) app(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	name := r.PathValue("app")
+	p := s.newPage(r, "app", name+" on "+a.Name)
+	p.Host, p.App = a.Name, name
+	s.render(w, http.StatusOK, "app", p)
+}
+
+// appView is the part of an application's page that loads again and again.
+type appView struct {
+	Host        string
+	Stack       status.Stack
+	Report      protocol.Report
+	SourceIssue string
+	Err         string
+}
+
+func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	v := appView{Host: a.Name}
+	report, err := a.Status(r.Context())
+	if err == nil {
+		err = server.ErrNoStack
+		for _, st := range report.Stacks {
+			if st.Name == r.PathValue("app") {
+				v.Stack, v.Report, v.SourceIssue, err = st, report, sourceIssue(report.Source), nil
+			}
+		}
+	}
+	if err != nil {
+		v.Err = err.Error()
+	}
+	s.render(w, http.StatusOK, "app-status", v)
+}
+
+// diffView is what Git has for an application and the host does not.
+type diffView struct {
+	Host, App string
+	// Key stands for the diff the page shows.
+	Key   string
+	Files []diffFile
+	Cut   bool
+	Err   string
+}
+
+func diffKey(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:8])
+}
+
+// appDiff answers 204, which makes HTMX leave the page alone, when the page
+// already shows this diff.
+func (s *Server) appDiff(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	v := diffView{Host: a.Name, App: r.PathValue("app")}
+	d, err := a.Diff(r.Context(), v.App)
+	switch {
+	case errors.Is(err, server.ErrNoStack):
+		// The part above it says so.
+	case err != nil:
+		v.Err = err.Error()
+	case r.URL.Query().Get("have") == diffKey(d.Text):
+		w.WriteHeader(http.StatusNoContent)
+		return
+	default:
+		v.Key, v.Files, v.Cut = diffKey(d.Text), parseDiff(d.Text), d.Cut
+	}
+	s.render(w, http.StatusOK, "app-diff", v)
+}
+
+// notice is a page with one message.
+type notice struct {
+	Title, Text  string
+	SignIn, Home bool
+}
+
+func (s *Server) signedOut(w http.ResponseWriter, _ *http.Request) {
+	s.render(w, http.StatusOK, "notice", page{Page: "notice", Title: "Signed out",
+		Notice: notice{Title: "Signed out", Text: "You are signed out of mizusaki.", SignIn: true}})
+}
+
+func (s *Server) authError(w http.ResponseWriter, _ *http.Request, code int, why auth.Failure) {
+	n := notice{Title: "Sign-in failed", Text: "The sign-in did not go through. Try again.", SignIn: true}
+	switch why {
+	case auth.ProviderDown:
+		n.Text = "The sign-in provider did not answer. Try again in a moment."
+	case auth.NotInGroup:
+		n = notice{Title: "No access", Text: "You signed in, but you are not in the group that may use mizusaki (" + s.cfg.Auth.Group() + ")."}
+	}
+	s.render(w, code, "notice", page{Page: "notice", Title: n.Title, Notice: n})
+}
+
+// class is the color of a sync status or a health.
+func class(v any) string {
+	switch v {
+	case status.Synced, status.Healthy:
+		return "good"
+	case status.OutOfSync:
+		return "warn"
+	case status.Progressing:
+		return "busy"
+	case status.Degraded, status.Missing:
+		return "bad"
+	}
+	return ""
+}
+
+// many is a count with its noun.
+func many(n int, noun string) string {
+	if n != 1 {
+		noun += "s"
+	}
+	return fmt.Sprintf("%d %s", n, noun)
+}
+
+func (s *Server) ago(t time.Time) string {
+	d := s.now().Sub(t)
+	switch {
+	case t.IsZero():
+		return "never"
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d/time.Hour))
+	}
+	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+}

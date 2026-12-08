@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dor1a/mizusaki/internal/agent"
+	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/status"
 )
 
@@ -51,8 +52,12 @@ func printStatus(stdout io.Writer) error {
 	return nil
 }
 
-func writeReport(w io.Writer, r agent.Report) error {
-	fmt.Fprintf(w, "%s, Compose %s\n%s\n\n", r.Dir, r.Compose, checkoutLine(r))
+func writeReport(w io.Writer, r protocol.Report) error {
+	fmt.Fprintf(w, "%s, Compose %s\n%s\n", r.Dir, r.Compose, checkoutLine(r))
+	if r.Source != nil {
+		fmt.Fprintln(w, sourceLine(*r.Source))
+	}
+	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "STACK\tSYNC\tHEALTH\tSERVICES")
 	for _, st := range r.Stacks {
@@ -69,16 +74,23 @@ func writeReport(w io.Writer, r agent.Report) error {
 	// keeps its columns.
 	var notes strings.Builder
 	for _, st := range r.Stacks {
-		if st.Err != nil {
-			fmt.Fprintf(&notes, "%s: %v\n", st.Name, st.Err)
+		if st.Err != "" {
+			fmt.Fprintf(&notes, "%s: %s\n", st.Name, st.Err)
+		}
+		if p := st.Pending; p != nil {
+			what := "not pulled yet"
+			if st.New {
+				what = "a new stack, not pulled yet"
+			}
+			fmt.Fprintf(&notes, "%s: %s: %s\n", st.Name, what, strings.Join(p.Files, ", "))
 		}
 		for _, s := range st.Services {
 			if len(s.Why) > 0 {
 				fmt.Fprintf(&notes, "%s/%s: %s, %s: %s\n", st.Name, s.Name, s.Sync, s.Health, strings.Join(s.Why, "; "))
 			}
 		}
-		for _, name := range st.Orphans {
-			fmt.Fprintf(&notes, "%s: container %s belongs to no service in the files\n", st.Name, name)
+		for _, o := range st.Orphans {
+			fmt.Fprintf(&notes, "%s: container %s is of service %s, which is not in the files\n", st.Name, o.ID, o.Service)
 		}
 	}
 	if notes.Len() > 0 {
@@ -87,13 +99,15 @@ func writeReport(w io.Writer, r agent.Report) error {
 	return nil
 }
 
-func checkoutLine(r agent.Report) string {
+func checkoutLine(r protocol.Report) string {
 	c := r.Checkout
 	line := "checkout " + c.Commit[:min(7, len(c.Commit))]
 	if c.Branch != "" {
 		line += " on " + c.Branch
 	}
-	if c.Upstream != "" {
+	// The agent's own copy of the repository is newer than what the checkout
+	// knows of its upstream.
+	if c.Upstream != "" && r.Source == nil {
 		line += fmt.Sprintf(", %d behind %s", c.Behind, c.Upstream)
 		if !c.Fetched.IsZero() {
 			line += " as fetched " + c.Fetched.Format("2006-01-02 15:04 MST")
@@ -101,6 +115,23 @@ func checkoutLine(r agent.Report) string {
 	}
 	if c.Changed > 0 {
 		line += fmt.Sprintf(", %d files changed and not committed", c.Changed)
+	}
+	return line
+}
+
+func sourceLine(s protocol.Source) string {
+	line := "Git " + s.Branch
+	if s.Commit != "" {
+		line += fmt.Sprintf(" at %s, fetched %s", s.Commit[:min(7, len(s.Commit))], s.Fetched.At.Local().Format("2006-01-02 15:04 MST"))
+	}
+	switch {
+	case s.Err != "":
+		line += ": " + s.Err
+	case s.Behind > 0:
+		line += fmt.Sprintf(", %d commits ahead of the checkout", s.Behind)
+	}
+	if s.Fetched.Err != "" {
+		line += "; the last fetch failed: " + s.Fetched.Err
 	}
 	return line
 }

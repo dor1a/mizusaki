@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 and M1 are built: the agent can print the state of a host's stacks, and changes nothing yet. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 and M1 are built, and M2 runs on one machine (`make local`): the web UI shows the state of every host's stacks, and nothing is changed yet. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -43,12 +43,17 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R15 | The server and the agent live in this one repository, as in hikifune (`cmd/mizusaki`, `cmd/mizusaki-agent`, one Dockerfile with two targets), so one tag builds both from the same commit |
 | R16 | A host's `.env` holds secrets only (tokens, passwords, API keys). Every value that is not secret, per-host ones such as channel and section IDs included, lives in Git in that host's `.env.<app>` files. Moving the current non-secret values out of the host files is work in the Compose repository, outside mizusaki |
 | R17 | Image tags stay in Git and hikifune keeps updating the images, as it does now. hikifune recreates a container with its labels copied and only the image changed, so the configuration hash mizusaki compares does not move. Pinning digests in Git, with hikifune committing each new one, can come later |
-| R18 | Agents poll the repository, every 3 minutes by default, and a setting changes the interval. Polling needs nothing exposed. A webhook can come later |
+| R18 | Agents poll the repository, every 3 minutes by default, and a setting changes the interval. Polling needs nothing exposed. A webhook can come later. They fetch into a copy of their own (R24) |
 | R19 | Nothing pushes to the repository on its own. A rollback from the web UI deploys an earlier commit from the agent's history and turns automatic sync off for that application (R11), as Argo CD does. A person makes the revert commit that brings Git in line. The server and the hosts keep read-only access (R10) |
 | R20 | The server dials each agent, as hikifune does (its R26). Each agent has its own token and listens on a tailnet or LAN address, and both sides check the protocol version when they connect. The tailnet provides the encryption |
 | R21 | Web UI sign-in works as in hikifune (its R33): OpenID Connect with PKCE inside the app, and `MIZUSAKI_AUTH` is required, `oidc` or `none`. The first server signs people in through the identity provider. A second server is reached over the tailnet only and runs with `none`, since sign-in through the provider would depend on the host the provider runs on |
 | R22 | An agent keeps its deploy history as JSON files in its data directory, the last N deploys of each stack, the way hikifune's server keeps its state (its R27) |
 | R23 | The agent runs the host's own Compose plugin, mounted into its container, from the path people bring stacks up from, and passes it only the variables named in a setting and those the docker command itself needs (`PATH`, `HOME`, `PWD` and the `DOCKER_*` ones for the connection). The configuration hash depends on all three (see "What the hash depends on"). Compose has to be 5.5 or newer. A variable the files use that has no value makes the stack Unknown: Compose would go on with an empty string |
+| R24 | An agent fetches into its own bare copy of the repository and compares the checkout with that, so a change shows as soon as it is in Git, and the checkout stays as people left it. A stack is OutOfSync when Git has changes for it that the checkout does not: in its directory, or in what its services mount from elsewhere in the host's. A commit the copy does not have yet, because someone pulled it first, is fetched for once. A host with commits of its own is compared from the last one Git has, and the web UI says so |
+| R25 | The server reads its agents from the environment: `MIZUSAKI_AGENTS` lists names and addresses and can live in Git, and each token has a variable of its own (R16). A name is the host's in the web UI |
+| R26 | A page loads each host's part by itself, so a host that does not answer holds up no other |
+| R27 | What goes from an agent to the server, and into a log, holds no value from an `.env` file or from the configuration Compose works out. A container without a service goes by its ID, since a `container_name` can be built from such a value. Diffs are of files in Git |
+| R28 | A host whose Compose is older than 5.5 is left out until it is updated or replaced. An agent that runs on one anyway answers with that as the reason, and the web UI shows it for the host |
 
 ### Proposed
 
@@ -112,11 +117,25 @@ Done when:
 2. Integration tests change the Compose file, an env file, the host `.env` and a mounted file, and remove, stop, break and crash containers, and find the right status each time.
 3. Running it leaves the containers and the checkout as they were.
 
-Left for later: the HTTP and TCP checks of R5 (M2, which settles what the agent can reach), and a mounted file that a pull deletes (M3, with the recorded hash).
+Left for later: the HTTP and TCP checks of R5 (M4, where they help to judge whether an automatic sync worked), and a mounted file that a pull deletes (M3, with the recorded hash).
 
 ### M2. Server and web UI, read only
 
-- The server dials the agents, builds the applications from the application sets, and shows them with their status, health and the diff between Git and the host.
+- The server dials the agents and shows the applications of every host with their status, health and the reasons, and the commits and the diff Git has for one that the host does not.
+- The applications are the stacks each agent finds by the names of the directories. The settings directory in the repository (R2) comes with the first options that need it, in M4.
+- Sign-in (R21).
+- `make local` runs all of it on one machine, with throwaway Docker hosts and a repository of its own.
+
+Done when:
+
+1. On each host, the page shows what `mizusaki-agent status` prints there.
+2. After a push that changes one stack, that stack shows as behind Git without anyone pulling, and no other does.
+3. An agent that is down, has another token or speaks another protocol shows as such, and the other hosts show as before.
+4. Without signing in, no state can be read.
+5. No value from an `.env` file gets to a page, a log or an answer of an agent (R27).
+6. The containers and the checkout stay as they were.
+
+It is tried on one machine first. Before the first real host, the agent needs a read-only deploy key for the repository (R10) and an SSH client in its image.
 
 ### M3. Manual sync
 

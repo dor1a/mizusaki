@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/status"
 )
 
@@ -152,7 +153,7 @@ func (h *host) lookup(name string) (string, bool) {
 
 // report reads the state as it will be `later` from now, so a test does not
 // wait for containers to settle.
-func (h *host) report(c Config, later time.Duration) Report {
+func (h *host) report(c Config, later time.Duration) protocol.Report {
 	h.t.Helper()
 	a, err := New(c, h.lookup)
 	if err != nil {
@@ -191,7 +192,7 @@ func (h *host) wouldMake() []string {
 func (h *host) check(what string, byFiles bool, want ...string) status.Stack {
 	h.t.Helper()
 	st := h.report(h.config(), 10*time.Minute).Stacks[0]
-	if st.Err != nil {
+	if st.Err != "" {
 		h.t.Fatalf("%s: %v", what, st.Err)
 	}
 	var got, outOfSync []string
@@ -372,8 +373,9 @@ func TestE2EStatus(t *testing.T) {
 		t.Errorf("orphans %q", st.Orphans)
 	}
 	h.replace("  batch:", "  other:")
-	if st := h.check("a service taken out", false, initDone); !slices.Equal(st.Orphans, []string{"50-apps-batch-1"}) {
-		t.Errorf("orphans %q", st.Orphans)
+	id := strings.TrimSpace(h.sh("docker ps --all --quiet --filter name=50-apps-batch-1"))
+	if st := h.check("a service taken out", false, initDone); !slices.Equal(st.Orphans, []status.Orphan{{ID: id, Service: "batch"}}) {
+		t.Errorf("orphans %q, want the container %s", st.Orphans, id)
 	}
 }
 
@@ -398,11 +400,11 @@ func TestE2EShellVariable(t *testing.T) {
 			stacks := h.report(c, 10*time.Minute).Stacks
 			if len(stacks) != 3 || stacks[1].Sync != status.Synced {
 				t.Errorf("the stack next to it: %+v", stacks)
-			} else if err := stacks[2].Err; err == nil || strings.Contains(err.Error(), "hunter2") {
+			} else if err := stacks[2].Err; err == "" || strings.Contains(err, "hunter2") {
 				t.Errorf("a stack Compose cannot read: %v", err)
 			}
 			st := stacks[0]
-			if st.Sync != status.Unknown || st.Err == nil || !strings.Contains(st.Err.Error(), "no value for HOST") {
+			if st.Sync != status.Unknown || !strings.Contains(st.Err, "no value for HOST") {
 				t.Errorf("not passed: %s, %v", st.Sync, st.Err)
 			}
 			c.Pass = []string{"HOST"}

@@ -6,15 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/buildinfo"
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/docker"
 	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/run"
 	"github.com/dor1a/mizusaki/internal/status"
 )
@@ -28,7 +32,23 @@ type Config struct {
 	CloneDir string
 	// Pass names the variables of the agent's environment that Compose gets.
 	Pass []string
+	// Repo is the URL of the repository to follow, "" to look at the checkout
+	// only, and Branch the branch of it.
+	Repo, Branch string
+	// Data is where the agent keeps its own copy of the repository.
+	Data string
+	// Poll is how often the agent fetches into that copy.
+	Poll time.Duration
 }
+
+const (
+	defaultBranch = "main"
+	defaultData   = "/data"
+	defaultPoll   = 3 * time.Minute
+	minPoll       = 10 * time.Second
+)
+
+var branchName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/-]*$`)
 
 // LoadConfig reads the settings through lookup, which is os.LookupEnv outside
 // tests.
@@ -61,15 +81,44 @@ func LoadConfig(lookup func(string) (string, bool)) (Config, error) {
 	}
 	pass, _ := lookup("MIZUSAKI_AGENT_COMPOSE_ENV")
 	c.Pass = strings.FieldsFunc(pass, func(r rune) bool { return r == ',' || r == ' ' })
-	return c, nil
+	return c, c.loadRepo(lookup)
 }
 
-// Report is the state of a host's stacks at one time.
-type Report struct {
-	Dir      string
-	Compose  string
-	Checkout git.Checkout
-	Stacks   []status.Stack
+func (c *Config) loadRepo(lookup func(string) (string, bool)) error {
+	get := func(name, def string) string {
+		if v, _ := lookup(name); v != "" {
+			return v
+		}
+		return def
+	}
+	c.Repo = get("MIZUSAKI_AGENT_REPO", "")
+	if strings.HasPrefix(c.Repo, "-") {
+		return errors.New("MIZUSAKI_AGENT_REPO is not the URL of a repository")
+	}
+	if strings.Contains(c.Repo, "://") {
+		// Git repeats the URL in its messages, which go to the web UI.
+		u, err := url.Parse(c.Repo)
+		if err != nil {
+			return errors.New("MIZUSAKI_AGENT_REPO is not the URL of a repository")
+		}
+		if _, ok := u.User.Password(); ok || u.User != nil && strings.HasPrefix(u.Scheme, "http") || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("MIZUSAKI_AGENT_REPO must not hold a password or a token")
+		}
+	}
+	c.Branch = get("MIZUSAKI_AGENT_BRANCH", defaultBranch)
+	if !branchName.MatchString(c.Branch) || strings.Contains(c.Branch, "..") {
+		return fmt.Errorf("MIZUSAKI_AGENT_BRANCH=%q is not the name of a branch", c.Branch)
+	}
+	c.Data = get("MIZUSAKI_AGENT_DATA", defaultData)
+	if !filepath.IsAbs(c.Data) {
+		return fmt.Errorf("MIZUSAKI_AGENT_DATA must be an absolute path, got %q", c.Data)
+	}
+	poll := get("MIZUSAKI_AGENT_POLL", defaultPoll.String())
+	var err error
+	if c.Poll, err = time.ParseDuration(poll); err != nil || c.Poll < minPoll {
+		return fmt.Errorf("MIZUSAKI_AGENT_POLL=%q is not a time of at least %s, such as 3m", poll, minPoll)
+	}
+	return nil
 }
 
 // Agent reads the state. It changes nothing: not the containers, not the
@@ -79,6 +128,7 @@ type Agent struct {
 	compose compose.Client
 	docker  docker.Client
 	repo    git.Repo
+	source  *git.Source // nil when no repository is followed
 	now     func() time.Time
 }
 
@@ -96,52 +146,177 @@ func New(c Config, lookup func(string) (string, bool)) (*Agent, error) {
 	if !os.SameFile(a, b) {
 		return nil, fmt.Errorf("MIZUSAKI_AGENT_CLONE_DIR (%s) is not the same directory as MIZUSAKI_AGENT_DIR (%s)", c.CloneDir, c.Dir)
 	}
-	return &Agent{
+	agent := &Agent{
 		dir:     c.Dir,
 		compose: compose.Client{Dir: c.Dir, Env: env, Run: run.Command},
 		docker:  docker.Client{Env: env, Run: run.Command},
 		repo:    git.Repo{Dir: c.CloneDir, Run: run.Command},
 		now:     time.Now,
-	}, nil
+	}
+	if c.Repo != "" {
+		agent.source = &git.Source{Dir: c.Data, URL: c.Repo, Branch: c.Branch, Run: run.Command}
+	}
+	return agent, nil
 }
 
 // Status reads every stack. One that cannot be read is Unknown in the report
 // and does not keep the others out of it.
-func (a *Agent) Status(ctx context.Context) (Report, error) {
-	r := Report{Dir: a.dir}
+func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
+	r := protocol.Report{Agent: buildinfo.Version, Time: a.now().UTC(), Dir: a.dir}
 	var err error
 	if r.Compose, err = a.compose.Version(ctx); err != nil {
-		return Report{}, err
+		return protocol.Report{}, err
 	}
 	if r.Checkout, err = a.repo.Checkout(ctx); err != nil {
-		return Report{}, err
+		return protocol.Report{}, err
 	}
+	r.Source = a.follow(ctx, r.Checkout)
 	names, err := a.compose.Stacks()
 	if err != nil {
-		return Report{}, err
+		return protocol.Report{}, err
 	}
 	containers, err := a.docker.Containers(ctx)
 	if err != nil {
-		return Report{}, err
+		return protocol.Report{}, err
 	}
 	for _, name := range names {
-		st, err := a.stack(ctx, name, r.Compose, containers)
-		if ctx.Err() != nil {
-			return Report{}, ctx.Err()
+		p, err := a.compose.Project(ctx, name)
+		var st status.Stack
+		if err == nil {
+			st, err = a.stack(ctx, name, r.Compose, p, containers)
 		}
 		if err != nil {
-			st = status.Stack{Name: name, Sync: status.Unknown, Err: err}
+			st = status.Stack{Name: name, Sync: status.Unknown, Err: err.Error()}
+		}
+		if r.Source != nil && r.Source.Behind > 0 {
+			pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, a.paths(r.Checkout.Prefix, name, p))
+			if err != nil {
+				r.Source.Err = err.Error()
+			}
+			st.Behind(pending)
+		}
+		if ctx.Err() != nil {
+			return protocol.Report{}, ctx.Err()
 		}
 		r.Stacks = append(r.Stacks, st)
 	}
-	return r, nil
+	if r.Source != nil && r.Source.Behind > 0 {
+		added, err := a.added(ctx, r, names)
+		if err != nil {
+			r.Source.Err = err.Error()
+		}
+		r.Stacks = append(r.Stacks, added...)
+		slices.SortStableFunc(r.Stacks, func(a, b status.Stack) int { return strings.Compare(a.Name, b.Name) })
+	}
+	return r, ctx.Err()
 }
 
-func (a *Agent) stack(ctx context.Context, name, version string, all []docker.Container) (status.Stack, error) {
-	p, err := a.compose.Project(ctx, name)
-	if err != nil {
-		return status.Stack{}, err
+// maxOwn is how many commits of its own a host can have and still be compared
+// with Git.
+const maxOwn = 50
+
+// follow says how the checkout stands to the branch in Git, as last fetched.
+// Behind is 0 whenever the two cannot be compared.
+func (a *Agent) follow(ctx context.Context, c git.Checkout) *protocol.Source {
+	if a.source == nil {
+		return nil
 	}
+	s := &protocol.Source{Branch: a.source.Branch}
+	var err error
+	if s.Fetched, err = a.source.Fetched(); err != nil {
+		s.Err = err.Error()
+		return s
+	}
+	if s.Fetched.At.IsZero() {
+		s.Err = "not fetched yet"
+		return s
+	}
+	if s.Commit, err = a.source.Tip(ctx); err != nil {
+		s.Err = err.Error()
+		return s
+	}
+	if s.Base = c.Commit; !a.source.Contains(ctx, s.Commit, c.Commit) {
+		s.Err = fmt.Sprintf("the checkout is at a commit that %s does not have", s.Branch)
+		history, err := a.repo.History(ctx, maxOwn)
+		if err != nil {
+			s.Err = err.Error()
+		}
+		i := slices.IndexFunc(history, func(commit string) bool { return a.source.Contains(ctx, s.Commit, commit) })
+		if i < 0 {
+			s.Base = ""
+			return s
+		}
+		s.Base = history[i]
+	}
+	if s.Behind, err = a.source.Count(ctx, s.Base, s.Commit); err != nil {
+		s.Err = err.Error()
+	}
+	return s
+}
+
+// paths are where a change in Git concerns a stack, from the top of the
+// repository: its directory, and what its services mount from elsewhere in the
+// host's, except for a service that reads its files again by itself. A mounted
+// symlink counts with what it leads to.
+func (a *Agent) paths(prefix, stack string, p compose.Project) []string {
+	paths := []string{prefix + stack}
+	add := func(rel string) {
+		path := strings.TrimSuffix(prefix+rel, "/.")
+		if rel != stack && !strings.HasPrefix(rel, stack+"/") && !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	for _, s := range p.Services {
+		if s.Labels[status.FilesLabel] == status.FilesIgnore {
+			continue
+		}
+		for _, source := range s.Binds {
+			rel, ok := a.inClone(source)
+			if !ok {
+				continue
+			}
+			add(rel)
+			target, err := filepath.EvalSymlinks(filepath.Join(a.repo.Dir, rel))
+			if err != nil {
+				continue // it is not there yet
+			}
+			if rel, ok := a.inClone(target); ok {
+				add(rel)
+			}
+		}
+	}
+	return paths
+}
+
+// added are the stacks Git has for this host and the checkout does not.
+func (a *Agent) added(ctx context.Context, r protocol.Report, have []string) ([]status.Stack, error) {
+	files, err := a.source.Files(ctx, r.Source.Commit, strings.TrimSuffix(r.Checkout.Prefix, "/"))
+	if err != nil {
+		return nil, err
+	}
+	var stacks []status.Stack
+	for _, f := range files {
+		name, file, _ := strings.Cut(strings.TrimPrefix(f, r.Checkout.Prefix), "/")
+		if file != compose.File || !compose.IsStack(name) || slices.Contains(have, name) {
+			continue
+		}
+		pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, []string{r.Checkout.Prefix + name})
+		if err != nil {
+			return nil, err
+		}
+		if len(pending.Files) == 0 {
+			// The checkout's commits have it, and someone deleted the files.
+			continue
+		}
+		st := status.Stack{Name: name, Sync: status.OutOfSync, Health: status.Missing, New: true}
+		st.Behind(pending)
+		stacks = append(stacks, st)
+	}
+	return stacks, nil
+}
+
+func (a *Agent) stack(ctx context.Context, name, version string, p compose.Project, all []docker.Container) (status.Stack, error) {
+	var err error
 	in := status.Input{Stack: name, Project: p, Dir: filepath.Join(a.dir, name), Version: version, Now: a.now(),
 		Changed: func(s compose.Service, since time.Time) ([]string, error) { return a.changed(ctx, name, s, since) }}
 	services := map[string]bool{}

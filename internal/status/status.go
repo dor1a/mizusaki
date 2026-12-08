@@ -3,6 +3,7 @@
 package status
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/docker"
+	"github.com/dor1a/mizusaki/internal/git"
 )
 
 // Sync is whether the containers are the ones the files describe.
@@ -52,24 +54,49 @@ const (
 // Service is the status of one service, and why it is not simply Synced and
 // Healthy.
 type Service struct {
-	Name   string
-	Sync   Sync
-	Health Health
-	Why    []string
+	Name   string   `json:"name"`
+	Sync   Sync     `json:"sync"`
+	Health Health   `json:"health"`
+	Why    []string `json:"why,omitempty"`
 }
 
 // Stack is the status of one stack.
 type Stack struct {
-	Name   string
-	Sync   Sync
-	Health Health
+	Name   string `json:"name"`
+	Sync   Sync   `json:"sync"`
+	Health Health `json:"health,omitempty"`
 	// Services are in the order of their names.
-	Services []Service
-	// Orphans are containers of the project whose service is gone from the
-	// files. Compose leaves them running, so they do not count as OutOfSync.
-	Orphans []string
+	Services []Service `json:"services,omitempty"`
+	// Orphans are in the order of their services. Compose leaves them running,
+	// so they do not count as OutOfSync.
+	Orphans []Orphan `json:"orphans,omitempty"`
+	// Pending is what Git has for the stack and the checkout does not, nil
+	// when there is nothing or Git is not followed.
+	Pending *git.Pending `json:"pending,omitempty"`
+	// New is set for a stack that is in Git only: the checkout does not have
+	// it yet.
+	New bool `json:"new,omitempty"`
 	// Err is why the status is Unknown.
-	Err error
+	Err string `json:"error,omitempty"`
+}
+
+// Behind notes what Git has for the stack and the checkout does not. What
+// runs is then not what Git says, whatever the containers are like.
+func (s *Stack) Behind(p git.Pending) {
+	if len(p.Files) == 0 {
+		return
+	}
+	s.Pending = &p
+	if s.Sync != Unknown {
+		s.Sync = OutOfSync
+	}
+}
+
+// Orphan is a container of the project whose service is gone from the files.
+// It goes by its short ID: a container_name can hold a value from .env.
+type Orphan struct {
+	ID      string `json:"id"`
+	Service string `json:"service"`
 }
 
 // Input is everything Compare looks at.
@@ -114,10 +141,12 @@ func Compare(in Input) (Stack, error) {
 			continue
 		}
 		for _, ct := range cts {
-			st.Orphans = append(st.Orphans, ct.Name)
+			st.Orphans = append(st.Orphans, Orphan{ID: ct.ID[:min(12, len(ct.ID))], Service: name})
 		}
 	}
-	slices.Sort(st.Orphans)
+	slices.SortFunc(st.Orphans, func(a, b Orphan) int {
+		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.ID, b.ID))
+	})
 	return st, nil
 }
 

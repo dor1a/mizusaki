@@ -1,0 +1,179 @@
+{{define "top" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+<title>{{with .Title}}{{.}} · {{end}}mizusaki</title>
+<link rel="icon" href="{{asset "favicon.svg"}}">
+<link rel="stylesheet" href="{{asset "style.css"}}">
+<script src="{{asset "mode.js"}}"></script>
+<script src="{{asset "htmx.min.js"}}" defer></script>
+</head>
+<body>
+{{if eq .Page "notice"}}
+<main class="solo">
+{{else}}
+<div class="layout">
+<aside class="sidebar">
+  <a class="brand" href="/"><img src="{{asset "favicon.svg"}}" alt="" width="28" height="28"><span>mizusaki</span></a>
+  <nav class="side-nav" aria-label="Pages">
+    <a href="/"{{if eq .Page "home"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>Applications</a>
+  </nav>
+  <nav class="side-hosts" aria-label="Hosts">
+    <h3>Hosts</h3>
+    {{range .Hosts}}<a href="/#{{.}}"{{if eq . $.Host}} aria-current="true"{{end}}><span class="hn">{{.}}</span></a>
+    {{end}}
+  </nav>
+  <div class="side-foot">
+    {{with .User}}<div class="account">
+      <span class="who" title="Signed in as {{.Name}}"><span class="face" aria-hidden="true">{{$.Initial}}</span><span class="name">{{.Name}}</span></span>
+      <a class="icon-btn" href="{{.LogoutURL}}" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/></svg></a>
+    </div>{{end}}
+    <span class="muted small version">mizusaki {{.Version}}</span>
+  </div>
+</aside>
+<main class="content">
+{{end}}
+{{- end}}
+
+{{define "bottom" -}}
+</main>
+{{if ne .Page "notice"}}</div>{{end}}
+<button type="button" id="mode-toggle" class="mode-fab" hidden>
+  <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+  <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>
+</button>
+</body>
+</html>
+{{- end}}
+
+{{define "badge"}}<span class="badge {{class .}}">{{.}}</span>{{end}}
+
+{{define "home" -}}
+{{template "top" .}}
+<h1 class="title">Applications</h1>
+{{range .Hosts}}
+<section class="group" id="{{.}}" hx-get="/hosts/{{seg .}}" hx-trigger="load, every 10s" hx-sync="this:drop">
+  <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">Asking…</span></div>
+</section>
+{{end}}
+{{template "bottom" .}}
+{{- end}}
+
+{{define "host" -}}
+<div class="group-head">
+  <span class="dot{{if .Bad}} bad{{else if or .OutOfSync .Unknown .Unhealthy}} warn{{end}}"></span>
+  <h2>{{.Name}}</h2>
+  {{if not .Err}}
+  <span class="chip">{{many (len .Apps) "application"}}</span>
+  {{if .OutOfSync}}<span class="chip warn">{{.OutOfSync}} OutOfSync</span>{{end}}
+  {{if .Unhealthy}}<span class="chip bad">{{.Unhealthy}} not healthy</span>{{end}}
+  {{if .Unknown}}<span class="chip">{{.Unknown}} Unknown</span>{{end}}
+  {{with .Report}}{{template "where" .}}{{end}}
+  {{end}}
+</div>
+{{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
+{{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
+{{if .Apps}}
+<div class="table-scroll"><table class="list apps">
+  <thead><tr><th class="c-name">Application</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th class="c-count">Services</th><th>Notes</th></tr></thead>
+  <tbody>
+  {{range .Apps}}
+  <tr>
+    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg .Name}}">{{.Name}}</a></div></td>
+    <td>{{template "badge" .Sync}}</td>
+    <td>{{if .Health}}{{template "badge" .Health}}{{end}}</td>
+    <td class="muted">{{if .Services}}{{len .Services}}{{end}}</td>
+    <td class="notes">{{range .Notes}}<div>{{.}}</div>{{end}}{{if .More}}<div>and {{.More}} more</div>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{end}}
+{{- end}}
+
+{{define "where" -}}
+<span class="muted small">checkout <code>{{short .Checkout.Commit}}</code>
+  {{- with .Source}}{{if .Commit}} · {{.Branch}} <code>{{short .Commit}}</code>{{if .Behind}}, {{many .Behind "commit"}} ahead{{end}}, fetched <span title="{{local .Fetched.At}}">{{ago .Fetched.At}}</span>{{end}}{{else}} · Git is not followed{{end}}
+  {{- with .Checkout.Changed}} · {{many . "file"}} changed on the host and not committed{{end}} · Compose {{.Compose}}</span>
+{{- end}}
+
+{{define "app" -}}
+{{template "top" .}}
+<p class="crumb"><a href="/#{{.Host}}">{{.Host}}</a></p>
+<h1 class="title">{{.App}}</h1>
+<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
+<div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff" hx-trigger="load" hx-swap="outerHTML"></div>
+{{template "bottom" .}}
+{{- end}}
+
+{{define "app-status" -}}
+{{if .Err}}<p class="msg bad">{{.Err}}</p>{{else}}
+<div class="summary">
+  {{template "badge" .Stack.Sync}}{{if .Stack.Health}} {{template "badge" .Stack.Health}}{{end}}
+  {{template "where" .Report}}
+</div>
+{{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
+{{with .Stack.Err}}<p class="msg bad">{{.}}</p>{{end}}
+{{if .Stack.New}}<div class="card empty">This application is in Git only. The host does not have its files yet.</div>{{end}}
+{{if .Stack.Services}}
+<h2 class="section-title">Services</h2>
+<div class="table-scroll"><table class="list services">
+  <thead><tr><th class="c-name">Service</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th>Notes</th></tr></thead>
+  <tbody>
+  {{range .Stack.Services}}
+  <tr>
+    <td><div class="name">{{.Name}}</div></td>
+    <td>{{template "badge" .Sync}}</td>
+    <td>{{template "badge" .Health}}</td>
+    <td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{end}}
+{{if .Stack.Orphans}}
+<h2 class="section-title">Containers of no service</h2>
+<div class="table-scroll"><table class="list">
+  <thead><tr><th class="c-name">Service it was made for</th><th>Container</th></tr></thead>
+  <tbody>{{range .Stack.Orphans}}<tr><td><div class="name">{{.Service}}</div></td><td><code>{{.ID}}</code></td></tr>{{end}}</tbody>
+</table></div>
+{{end}}
+{{with .Stack.Pending}}
+<h2 class="section-title">In Git, not on the host yet</h2>
+<div class="table-scroll"><table class="list commits">
+  <tbody>{{range .Commits}}<tr><td class="c-commit"><code>{{short .ID}}</code></td><td>{{.Subject}}</td><td class="muted c-who">{{.Author}}</td><td class="muted c-when" title="{{local .Time}}">{{ago .Time}}</td></tr>
+  {{end}}</tbody>
+</table></div>
+{{end}}
+{{end}}
+{{- end}}
+
+{{define "app-diff" -}}
+<div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff?have={{.Key}}" hx-trigger="every 10s" hx-swap="outerHTML" hx-sync="this:drop">
+{{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
+{{range .Files}}
+<section class="diff">
+  <div class="diff-head"><code>{{.Name}}</code>{{with .What}} <span class="tag">{{.}}</span>{{end}}</div>
+  {{if .Lines}}<pre>{{range .Lines}}<span class="{{.Kind}}">{{.Text}}
+</span>{{end}}</pre>{{end}}
+</section>
+{{end}}
+{{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
+</div>
+{{- end}}
+
+{{define "notice" -}}
+{{template "top" .}}
+{{with .Notice}}
+<div class="card notice">
+  <h1>{{.Title}}</h1>
+  <p>{{.Text}}</p>
+  {{if .SignIn}}<p><a class="button primary" href="/login">Sign in</a></p>{{end}}
+  {{if .Home}}<p><a class="button primary" href="/">Applications</a></p>{{end}}
+</div>
+{{end}}
+{{template "bottom" .}}
+{{- end}}
