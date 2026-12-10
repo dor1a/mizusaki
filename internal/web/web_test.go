@@ -37,7 +37,7 @@ func report() protocol.Report {
 					{Name: "c", Sync: status.Synced, Health: status.Progressing, Why: []string{"up for 3s"}},
 				},
 				Orphans: []status.Orphan{{ID: "0123456789ab", Service: "former"}},
-				Last:    &history.Run{ID: "r2", Stack: "50-apps", Result: history.Failed, Err: "`./stack.sh 50-apps up -d` exited with code 1"},
+				Last:    &history.Run{ID: "r2", Stack: "50-apps", Result: history.Failed, Err: "`docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1"},
 				Pending: &git.Pending{Files: []string{"h/50-apps/x"}, Commits: []git.Commit{{ID: "cccccccccc", Author: "Ann", Time: now, Subject: "feat: <b>x</b>"}}}},
 			{Name: "60-new", Sync: status.OutOfSync, Health: status.Missing, New: true, Pending: &git.Pending{Files: []string{"h/60-new/docker-compose.yml"}}},
 			{Name: "70-odd", Sync: status.Unknown, Err: "no value for HOST"},
@@ -86,7 +86,7 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 			json.NewEncoder(w).Encode(protocol.Error{Error: "a sync of 50-apps is running on this host"})
 		case "GET /api/v1/stacks/50-apps/history":
 			json.NewEncoder(w).Encode([]history.Run{
-				{ID: "r2", Stack: "50-apps", User: "Ann", From: "aaaaaaaaaa", To: "bbbbbbbbbb", Started: now.Add(-time.Hour), Finished: now.Add(-59 * time.Minute), Result: history.Failed, Err: "`./stack.sh 50-apps up -d` exited with code 1"},
+				{ID: "r2", Stack: "50-apps", User: "Ann", From: "aaaaaaaaaa", To: "bbbbbbbbbb", Started: now.Add(-time.Hour), Finished: now.Add(-59 * time.Minute), Result: history.Failed, Err: "`docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1"},
 				{ID: "r1", Stack: "50-apps", User: "Bob", From: "9999999999", To: "aaaaaaaaaa", Started: now.Add(-2 * time.Hour), Finished: now.Add(-2*time.Hour + 42*time.Second), Result: history.Succeeded, Recreated: []string{"a", "c"}},
 			})
 		default:
@@ -241,7 +241,7 @@ func TestSync(t *testing.T) {
 	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, "hx-post") || !strings.Contains(st, "synced by hand only") {
 		t.Errorf("a manual application: %s", st)
 	}
-	if host := body(get(h, "/hosts/up")); !strings.Contains(host, "the last sync failed: `./stack.sh 50-apps up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
+	if host := body(get(h, "/hosts/up")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
 		t.Errorf("host page: %s", host)
 	}
 

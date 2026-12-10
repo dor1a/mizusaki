@@ -116,3 +116,14 @@ func TestStacks(t *testing.T) {
 		t.Error("no stacks is no error")
 	}
 }
+
+func TestArgs(t *testing.T) {
+	c := &Client{Dir: "/docker/compose"}
+	if got, want := c.Args("50-apps", "up", "-d"), []string{"compose", "-f", "./50-apps/docker-compose.yml", "up", "-d"}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	c.EnvFile = "/docker/compose/.env"
+	if got, want := c.Args("50-apps", "config"), []string{"compose", "--env-file", "/docker/compose/.env", "-f", "./50-apps/docker-compose.yml", "config"}; !slices.Equal(got, want) {
+		t.Errorf("with an env file: got %q, want %q", got, want)
+	}
+}

@@ -22,17 +22,6 @@ import (
 	"github.com/dor1a/mizusaki/internal/status"
 )
 
-// wrapperStandIn is a wrapper like the real repository's, in sh, since the
-// Docker host has no bash.
-const wrapperStandIn = `#!/bin/sh
-set -eu
-stack=$1
-shift
-[ -f "./$stack/docker-compose.yml" ] || { echo "unknown stack: $stack" >&2; exit 1; }
-[ -e "./$stack/.env" ] || ln -s ../.env "./$stack/.env"
-exec docker compose -f "./$stack/docker-compose.yml" "$@"
-`
-
 // TestE2ESync syncs stacks through the API (M3): each case of its Done when
 // that a machine can check.
 func TestE2ESync(t *testing.T) {
@@ -40,10 +29,6 @@ func TestE2ESync(t *testing.T) {
 	h := newHost(t)
 	const secret = "hunter2-in-env"
 	h.write(".env", "TAG=1.37\nTOKEN="+secret+"\n")
-	h.write("stack.sh", wrapperStandIn)
-	if err := os.Chmod(filepath.Join(h.clone, "stack.sh"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	h.write("60-other/docker-compose.yml", "services:\n  a:\n    image: busybox:1.37\n    command: [\"sleep\", \"100000\"]\n    stop_grace_period: 0s\n    restart: always\n")
 	h.sh("rm -rf /srv/repo.git /tmp/work /data && mkdir -p /srv /data")
 	h.sh("git -C .. config user.name t && git -C .. config user.email t@example.com && git -C .. add -A && git -C .. commit -qm two")
@@ -51,10 +36,15 @@ func TestE2ESync(t *testing.T) {
 	h.up()
 	h.sh("docker compose -f ./60-other/docker-compose.yml up -d")
 	other := h.sh("docker ps -q --filter label=com.docker.compose.project=60-other")
+	// A person brought the stacks up with the host's .env linked into them.
+	// The agent goes by the host's .env as its env file, as it is set up on a
+	// real host, so the link goes.
+	h.sh("rm -f 50-apps/.env")
 
 	var logs bytes.Buffer
 	c := h.config()
 	c.Repo, c.Branch, c.Data, c.Poll = "/srv/repo.git", "main", "/data", time.Hour
+	c.EnvFile = filepath.Join(c.Dir, ".env")
 	newAPI := func() (*Agent, *API) {
 		a, err := New(c, h.lookup)
 		if err != nil {
@@ -173,6 +163,13 @@ func TestE2ESync(t *testing.T) {
 	if up := h.sh("git -C .. status -sb | head -1"); strings.Contains(up, "ahead") || strings.Contains(up, "behind") {
 		t.Errorf("the checkout and its upstream: %s", up)
 	}
+	// A person brings it up by hand the usual way, with the .env linked into
+	// the stack: nothing is made again (R1).
+	ids := h.sh("docker ps -q --filter label=com.docker.compose.project=50-apps | sort")
+	h.sh("ln -s ../.env 50-apps/.env && docker compose -f ./50-apps/docker-compose.yml up -d 2>/dev/null && rm 50-apps/.env")
+	if now := h.sh("docker ps -q --filter label=com.docker.compose.project=50-apps | sort"); now != ids {
+		t.Error("bringing the stack up by hand made containers again")
+	}
 
 	// 2. Only a mounted file changed: the service that mounts it is made again,
 	// not the one labelled to read it again by itself.
@@ -262,7 +259,7 @@ func TestE2ESync(t *testing.T) {
 	// 6. A sync that fails is recorded with its reason.
 	someone("sed -i 's/image: busybox:${TAG}/image: busybox:no-such-tag/' 50-apps/docker-compose.yml")
 	run = sync("a broken image", http.StatusAccepted)
-	if run.Result != history.Failed || !strings.Contains(run.Err, "`./stack.sh 50-apps up -d` exited with code") || checkout() != tip() {
+	if run.Result != history.Failed || !strings.Contains(run.Err, "-f ./50-apps/docker-compose.yml up -d` exited with code") || checkout() != tip() {
 		t.Errorf("a broken image: %+v", run)
 	}
 	if st := stack(report(), "50-apps"); st.Last == nil || st.Last.Result != history.Failed {
@@ -306,7 +303,7 @@ func TestE2ESync(t *testing.T) {
 	if strings.Contains(said.String()+logs.String()+string(data), secret) {
 		t.Error("a value from .env got out")
 	}
-	if !strings.Contains(h.sh("docker compose -f ./50-apps/docker-compose.yml config"), secret) {
+	if !strings.Contains(h.sh("docker compose --env-file ./.env -f ./50-apps/docker-compose.yml config"), secret) {
 		t.Error("the stack does not use the secret, so the test shows nothing")
 	}
 }

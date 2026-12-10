@@ -36,6 +36,10 @@ type Config struct {
 	CloneDir string
 	// Pass names the variables of the agent's environment that Compose gets.
 	Pass []string
+	// EnvFile is the env file Compose takes the values of variables from for
+	// every stack, "" for the .env in each stack's directory. It is a path
+	// under Dir, as people write it.
+	EnvFile string
 	// Repo is the URL of the repository to follow, "" to look at the checkout
 	// only, and Branch the branch of it.
 	Repo, Branch string
@@ -86,6 +90,15 @@ func LoadConfig(lookup func(string) (string, bool)) (Config, error) {
 	}
 	pass, _ := lookup("MIZUSAKI_AGENT_COMPOSE_ENV")
 	c.Pass = strings.FieldsFunc(pass, func(r rune) bool { return r == ',' || r == ' ' })
+	if v, _ := lookup("MIZUSAKI_AGENT_ENV_FILE"); v != "" {
+		if !filepath.IsAbs(v) {
+			v = filepath.Join(c.Dir, v)
+		}
+		if rel, err := filepath.Rel(c.Dir, v); err != nil || !filepath.IsLocal(rel) {
+			return Config{}, fmt.Errorf("MIZUSAKI_AGENT_ENV_FILE must be a file in MIZUSAKI_AGENT_DIR, got %q", v)
+		}
+		c.EnvFile = filepath.Clean(v)
+	}
 	return c, c.loadRepo(lookup)
 }
 
@@ -136,8 +149,9 @@ type Agent struct {
 	source  *git.Source // nil when no repository is followed
 	history *history.Store
 	now     func() time.Time
-	// wrapper runs the repository's own script (R1); a test can stand in.
-	wrapper func(ctx context.Context, args ...string) error
+	// up runs `docker compose ... up -d` and its arguments on a stack, as a
+	// person would (R1); a test can stand in.
+	up func(ctx context.Context, stack string, args ...string) error
 }
 
 // New returns an agent for the stacks in c.
@@ -154,15 +168,20 @@ func New(c Config, lookup func(string) (string, bool)) (*Agent, error) {
 	if !os.SameFile(a, b) {
 		return nil, fmt.Errorf("MIZUSAKI_AGENT_CLONE_DIR (%s) is not the same directory as MIZUSAKI_AGENT_DIR (%s)", c.CloneDir, c.Dir)
 	}
+	if c.EnvFile != "" {
+		if _, err := os.Stat(c.EnvFile); err != nil {
+			return nil, fmt.Errorf("MIZUSAKI_AGENT_ENV_FILE: %w", err)
+		}
+	}
 	agent := &Agent{
 		dir:     c.Dir,
-		compose: compose.Client{Dir: c.Dir, Env: env, Run: run.Command},
+		compose: compose.Client{Dir: c.Dir, Env: env, EnvFile: c.EnvFile, Run: run.Command},
 		docker:  docker.Client{Env: env, Run: run.Command},
 		repo:    git.Repo{Dir: c.CloneDir, Run: run.Command},
 		history: &history.Store{Dir: c.Data},
 		now:     time.Now,
 	}
-	agent.wrapper = agent.runWrapper
+	agent.up = agent.composeUp
 	if c.Repo != "" {
 		agent.source = &git.Source{Dir: c.Data, URL: c.Repo, Branch: c.Branch, Run: run.Command}
 	}
@@ -442,8 +461,12 @@ type mountedFile struct {
 func (a *Agent) mounted(ctx context.Context, stack string, s compose.Service) (map[string]mountedFile, error) {
 	files := map[string]mountedFile{}
 	seen := map[string]bool{
-		// The host's .env and the link to it: their values are in the hash.
+		// The host's .env, the link to it and the env file: their values are
+		// in the hash.
 		".env": true, stack + "/.env": true,
+	}
+	if rel, err := filepath.Rel(a.dir, a.compose.EnvFile); a.compose.EnvFile != "" && err == nil {
+		seen[filepath.ToSlash(rel)] = true
 	}
 	sources := slices.Clone(s.Binds)
 	for i := 0; i < len(sources); i++ {

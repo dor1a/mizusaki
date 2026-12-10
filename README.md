@@ -37,7 +37,7 @@ A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
 The server asks the agent on each host and shows every stack: whether it matches Git, how its containers run, and why not if so. A change shows once it is in Git, before anyone pulls it, with its commits and the diff. Agents fetch into a copy of their own, so the checkout and the containers stay as they are until someone syncs.
 
-The Sync button on an application's page asks its host's agent to sync that one stack. The agent moves the checkout forward to the branch in Git, runs `./stack.sh <stack> up -d` from the path people use, and makes again the services whose mounted files changed. It refuses while the checkout has uncommitted changes or commits Git does not have, and one sync runs at a time on a host. Each sync is kept on the agent with who asked for it, the commits, the result and the services it made again, but not what the commands printed, since that can hold values from `.env` files. The agent runs as the user who owns the checkout, so the files it writes keep their owner.
+The Sync button on an application's page asks its host's agent to sync that one stack. The agent moves the checkout forward to the branch in Git, runs `docker compose -f ./<stack>/docker-compose.yml up -d` from the path people use with the host's own Compose, as a person would, and makes again the services whose mounted files changed. It refuses while the checkout has uncommitted changes or commits Git does not have, and one sync runs at a time on a host. Each sync is kept on the agent with who asked for it, the commits, the result and the services it made again, but not what the commands printed, since that can hold values from `.env` files. The agent runs as the user who owns the checkout, so the files it writes keep their owner.
 
 Stacks that stay manual, such as the VPN and the agents themselves, are listed in `.cd/mizusaki.json` at the top of the repository:
 
@@ -118,6 +118,7 @@ Both binaries read their settings from environment variables. [.env.example](.en
 | `MIZUSAKI_AGENT_POLL` | `3m` | How often to fetch, at least `10s` |
 | `MIZUSAKI_AGENT_DATA` | `/data` | Where the agent keeps its own copy of the repository. The user the agent runs as has to be able to write there |
 | `MIZUSAKI_AGENT_CLONE_DIR` | `MIZUSAKI_AGENT_DIR` with symlinks resolved | The same directory by its path in the clone. Set it in a container, which cannot see that a mounted directory is a symlink on the host |
+| `MIZUSAKI_AGENT_ENV_FILE` | | An env file in `MIZUSAKI_AGENT_DIR` that Compose takes the values of variables from for every stack (`--env-file`), such as `.env` for one shared file, so no stack needs a link to it. Empty: the `.env` in each stack's directory |
 | `MIZUSAKI_AGENT_COMPOSE_ENV` | | Names of variables to pass on to Compose from the agent's environment, separated by commas, for Compose files that read one your shell exports. Besides these, Compose gets only what the docker command needs: `PATH`, `HOME`, `PWD` and the `DOCKER_*` variables that say where Docker is |
 
 A listen address is `host:port`, and the port must be a number from 1 to 65535. The server's image has no `/etc/services` to look up a port name such as `http-alt` in. Port 0 is refused as well, since the `healthcheck` command probes the port written in the address.

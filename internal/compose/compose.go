@@ -36,7 +36,22 @@ type Client struct {
 	Dir string
 	// Env is the whole environment of docker compose; see Env.
 	Env []string
-	Run run.Func
+	// EnvFile, when set, is the file every command takes the values of
+	// variables from (--env-file), instead of the .env in each stack's
+	// directory. It is written as in Dir.
+	EnvFile string
+	Run     run.Func
+}
+
+// Args are the arguments of docker for a command on a stack, as a person
+// would type it in Dir: the stack's Compose file, and the env file when one
+// is set.
+func (c *Client) Args(stack string, args ...string) []string {
+	a := []string{"compose"}
+	if c.EnvFile != "" {
+		a = append(a, "--env-file", c.EnvFile)
+	}
+	return slices.Concat(a, []string{"-f", "./" + stack + "/" + File}, args)
 }
 
 // Service is what Compose would make of one service now.
@@ -213,16 +228,14 @@ func (c *Client) hashes(ctx context.Context, stack string) (map[string]string, e
 var unset = regexp.MustCompile(`The \\?"([^"\\]+)\\?" variable is not set`)
 
 func (c *Client) config(ctx context.Context, stack string, global []string, args ...string) ([]byte, error) {
-	// The same file argument stack.sh gives, from the same directory.
-	file := "./" + stack + "/" + File
-	out, stderr, err := c.Run(ctx, c.Dir, c.Env, "docker", slices.Concat([]string{"compose", "-f", file}, global, []string{"config"}, args)...)
+	out, stderr, err := c.Run(ctx, c.Dir, c.Env, "docker", c.Args(stack, slices.Concat(global, []string{"config"}, args)...)...)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if err != nil {
 		// What Compose says can quote a line of an env file, secrets and all,
 		// so it is for whoever may read that file to see.
-		return nil, fmt.Errorf("docker compose cannot read the stack; `docker compose -f %s config --quiet` in %s says why", file, c.Dir)
+		return nil, fmt.Errorf("docker compose cannot read the stack; `docker %s` in %s says why", strings.Join(c.Args(stack, "config", "--quiet"), " "), c.Dir)
 	}
 	var names []string
 	for _, m := range unset.FindAllStringSubmatch(stderr, -1) {
@@ -230,8 +243,12 @@ func (c *Client) config(ctx context.Context, stack string, global []string, args
 	}
 	if len(names) > 0 {
 		slices.Sort(names)
-		return nil, fmt.Errorf("no value for %s: set it in the stack's .env, or pass it with MIZUSAKI_AGENT_COMPOSE_ENV",
-			strings.Join(slices.Compact(names), ", "))
+		where := "the stack's .env"
+		if c.EnvFile != "" {
+			where = c.EnvFile
+		}
+		return nil, fmt.Errorf("no value for %s: set it in %s, or pass it with MIZUSAKI_AGENT_COMPOSE_ENV",
+			strings.Join(slices.Compact(names), ", "), where)
 	}
 	return out, nil
 }

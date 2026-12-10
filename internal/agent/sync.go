@@ -19,10 +19,6 @@ import (
 	"github.com/dor1a/mizusaki/internal/status"
 )
 
-// Wrapper is the repository's own script stacks are brought up with (R1), in
-// the host's directory.
-const Wrapper = "./stack.sh"
-
 // errNoStack is a sync of a stack the host does not have.
 var errNoStack = errors.New("no such stack on this host")
 
@@ -93,14 +89,7 @@ func (a *Agent) check(ctx context.Context, r protocol.Report, stack string) erro
 			return fmt.Errorf("the checkout has commits that %s in Git does not have; push or drop them first", src.Branch)
 		}
 	}
-	if err := a.owned(ctx); err != nil {
-		return err
-	}
-	info, err := os.Stat(filepath.Join(a.dir, Wrapper))
-	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("there is no %s in %s to bring the stack up with", Wrapper, a.dir)
-	}
-	return nil
+	return a.owned(ctx)
 }
 
 // owned checks that the agent runs as the user who owns the checkout (R33),
@@ -214,18 +203,9 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 	if !slices.Contains(stacks, run.Stack) {
 		return fmt.Errorf("Git has no %s/%s any more", strings.TrimSuffix(c.Prefix, "/"), run.Stack)
 	}
-	// The wrapper sets a stack up before it runs Compose (the link to the
-	// host's .env, for one), which a stack new on the host needs before its
-	// state can be read. This changes no container, and a stack that is
-	// already as Git has it is left as it is.
 	st, p, err := a.one(ctx, run.Stack)
-	if err != nil || st.Sync != status.Synced {
-		if err := a.wrapper(ctx, run.Stack, "config", "--quiet"); err != nil {
-			return err
-		}
-		if st, p, err = a.one(ctx, run.Stack); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
 	before, err := a.containerIDs(ctx, p.Name)
 	if err != nil {
@@ -236,7 +216,7 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 		return a.record(ctx, run, p, before)
 	}
 	project := p.Name
-	err = a.wrapper(ctx, run.Stack, "up", "-d")
+	err = a.up(ctx, run.Stack)
 	if err == nil {
 		// Compose does not see what changed in a mounted file, so the services
 		// that are OutOfSync for that alone are made again.
@@ -248,7 +228,7 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 				}
 			}
 			if len(mounts) > 0 {
-				err = a.wrapper(ctx, slices.Concat([]string{run.Stack, "up", "-d", "--force-recreate", "--no-deps"}, mounts)...)
+				err = a.up(ctx, run.Stack, slices.Concat([]string{"--force-recreate", "--no-deps"}, mounts)...)
 			}
 		}
 	}
@@ -311,19 +291,21 @@ func (a *Agent) record(ctx context.Context, run *history.Run, p compose.Project,
 	return a.history.SetDeployed(run.Stack, d)
 }
 
-// runWrapper runs the repository's script from the host's directory, with
-// the environment Compose gets. What it prints is not kept: it can hold
-// values from .env files (R30).
-func (a *Agent) runWrapper(ctx context.Context, args ...string) error {
+// composeUp runs `docker compose -f ./<stack>/docker-compose.yml up -d` and
+// args from the host's directory, with the environment and the env file the
+// state is read with, so it does what a person's run does (R1). What it
+// prints is not kept: it can hold values from .env files (R30).
+func (a *Agent) composeUp(ctx context.Context, stack string, args ...string) error {
 	var files []*os.File
 	if f, ok := ctx.Value(lockKey{}).(*os.File); ok {
 		files = []*os.File{f}
 	}
-	_, _, err := run.CommandFiles(ctx, a.dir, a.compose.Env, files, Wrapper, args...)
+	argv := a.compose.Args(stack, slices.Concat([]string{"up", "-d"}, args)...)
+	_, _, err := run.CommandFiles(ctx, a.dir, a.compose.Env, files, "docker", argv...)
 	if err == nil {
 		return nil
 	}
-	what := "`" + strings.Join(append([]string{Wrapper}, args...), " ") + "`"
+	what := "`docker " + strings.Join(argv, " ") + "`"
 	var exit *exec.ExitError
 	switch {
 	case ctx.Err() != nil:

@@ -55,6 +55,10 @@ func TestLoadConfig(t *testing.T) {
 		{"a relative data directory", repo("r", "MIZUSAKI_AGENT_DATA", "data"), Config{}, "MIZUSAKI_AGENT_DATA must be an absolute path"},
 		{"polling all the time", repo("r", "MIZUSAKI_AGENT_POLL", "1s"), Config{}, "MIZUSAKI_AGENT_POLL"},
 		{"polling without a unit", repo("r", "MIZUSAKI_AGENT_POLL", "30"), Config{}, "MIZUSAKI_AGENT_POLL"},
+		{"an env file in the directory", repo("r", "MIZUSAKI_AGENT_ENV_FILE", ".env"),
+			Config{Dir: "/a", CloneDir: "/a", Pass: []string{}, EnvFile: "/a/.env", Repo: "r", Branch: "main", Data: "/data", Poll: 3 * time.Minute}, ""},
+		{"an env file outside it", repo("r", "MIZUSAKI_AGENT_ENV_FILE", "../.env"), Config{}, "must be a file in MIZUSAKI_AGENT_DIR"},
+		{"an absolute env file outside it", repo("r", "MIZUSAKI_AGENT_ENV_FILE", "/etc/env"), Config{}, "must be a file in MIZUSAKI_AGENT_DIR"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := LoadConfig(func(name string) (string, bool) { v, ok := c.env[name]; return v, ok })

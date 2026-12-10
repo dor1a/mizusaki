@@ -27,6 +27,7 @@ x-agent-env: &agent-env
   DOCKER_HOST: tcp://127.0.0.1:2375
   DOCKER_CONFIG: /docker/cli
   MIZUSAKI_AGENT_DIR: /docker/compose
+  MIZUSAKI_AGENT_ENV_FILE: .env
   MIZUSAKI_AGENT_REPO: /srv/compose-stack.git
   MIZUSAKI_AGENT_POLL: 10s
 
