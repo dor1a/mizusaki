@@ -208,6 +208,9 @@ type hostView struct {
 	// These count its applications that need a look.
 	OutOfSync, Unhealthy, Unknown int
 	Err                           string
+	// Expand puts the services of each application under it, on the page of
+	// the host picked in the sidebar.
+	Expand bool
 }
 
 // Bad tells whether the host itself has a problem, whatever its applications
@@ -231,7 +234,7 @@ func (s *Server) host(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
-	v := hostView{Name: a.Name}
+	v := hostView{Name: a.Name, Expand: r.URL.Query().Has("services")}
 	report, err := a.Status(r.Context())
 	if err != nil {
 		if r.Context().Err() == nil {
@@ -243,7 +246,7 @@ func (s *Server) host(w http.ResponseWriter, r *http.Request) {
 	}
 	v.Report = report
 	for _, st := range report.Stacks {
-		row := appRow{Stack: st, Notes: notes(st)}
+		row := appRow{Stack: st, Notes: notes(st, !v.Expand)}
 		if n := len(row.Notes); n > maxNotes {
 			row.Notes, row.More = row.Notes[:maxNotes], n-maxNotes
 		}
@@ -261,8 +264,9 @@ func (s *Server) host(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "host", v)
 }
 
-// notes say why an application needs a look.
-func notes(st status.Stack) []string {
+// notes say why an application needs a look. The services' own are left out
+// when they show in rows of their own.
+func notes(st status.Stack, services bool) []string {
 	var list []string
 	if st.Err != "" {
 		list = append(list, st.Err)
@@ -278,6 +282,9 @@ func notes(st status.Stack) []string {
 		list = append(list, what)
 	}
 	for _, sv := range st.Services {
+		if !services {
+			break
+		}
 		if sv.Sync == status.Synced && (sv.Health == status.Healthy || sv.Health == status.Completed) {
 			continue
 		}

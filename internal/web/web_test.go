@@ -127,7 +127,8 @@ func TestPages(t *testing.T) {
 		not  []string
 	}{
 		{"/", 200, []string{`hx-get="/hosts/up"`, `hx-get="/hosts/down"`, `href="/?host=up"><span`, `href="/" aria-current="page"`}, nil},
-		{"/?host=up", 200, []string{`hx-get="/hosts/up"`, `href="/?host=up" aria-current="true"`, "<title>up · mizusaki"}, []string{`hx-get="/hosts/down"`, `href="/" aria-current`}},
+		{"/?host=up", 200, []string{`hx-get="/hosts/up?services=1"`, `href="/?host=up" aria-current="true"`, "<title>up · mizusaki"}, []string{`hx-get="/hosts/down`, `href="/" aria-current`}},
+		{"/hosts/up?services=1", 200, []string{`<tr class="sub">`, "configuration differs", "the last sync failed"}, []string{"a: configuration differs"}},
 		{"/?host=nope", 404, []string{"no host of that name"}, nil},
 		{"/hosts/up", 200, []string{"4 applications", "2 OutOfSync", "2 not healthy", "1 Unknown", "2 commits ahead", "3m ago", `href="/apps/up/50-apps"`,
 			"the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",

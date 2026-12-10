@@ -55,7 +55,7 @@
 {{template "top" .}}
 <h1 class="title">Applications</h1>
 {{range .Shown}}
-<section class="group" id="{{.}}" hx-get="/hosts/{{seg .}}" hx-trigger="load, every 10s" hx-sync="this:drop">
+<section class="group" id="{{.}}" hx-get="/hosts/{{seg .}}{{if $.Host}}?services=1{{end}}" hx-trigger="load, every 10s" hx-sync="this:drop">
   <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">Asking…</span></div>
 </section>
 {{end}}
@@ -90,6 +90,15 @@
     <td class="muted">{{if .Services}}{{len .Services}}{{end}}</td>
     <td class="notes">{{range .Notes}}<div>{{.}}</div>{{end}}{{if .More}}<div>and {{.More}} more</div>{{end}}</td>
   </tr>
+  {{if $.Expand}}{{range .Services}}
+  <tr class="sub">
+    <td><div class="name">{{.Name}}</div></td>
+    <td>{{template "badge" .Sync}}</td>
+    <td>{{template "badge" .Health}}</td>
+    <td></td>
+    <td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td>
+  </tr>
+  {{end}}{{end}}
   {{end}}
   </tbody>
 </table></div>

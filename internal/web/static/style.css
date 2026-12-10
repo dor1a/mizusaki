@@ -191,6 +191,12 @@ td .name { font-weight: 650; overflow-wrap: anywhere; }
 td .name a { color: inherit; text-decoration: none; }
 td .name a:hover { color: var(--accent); }
 td.notes { color: var(--muted); overflow-wrap: anywhere; }
+/* On the page of one host, the services of each application are rows under
+   it, joined to it by a guide line. */
+table.apps tr:has(+ tr.sub) td, table.apps tr.sub:has(+ tr.sub) td { border-bottom-color: transparent; }
+table.apps tr.sub td { padding-top: 4px; padding-bottom: 8px; font-size: 13px; }
+table.apps tr.sub .name { position: relative; padding-left: 24px; font-weight: 500; }
+table.apps tr.sub .name::before { content: ""; position: absolute; left: 8px; top: -6px; width: 10px; height: 14px; border-left: 1px solid var(--muted); border-bottom: 1px solid var(--muted); }
 /* On a wide screen the columns are set, so the tables of the hosts line up. */
 @media (min-width: 1000px) {
   table.apps, table.services { table-layout: fixed; }
