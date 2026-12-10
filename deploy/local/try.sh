@@ -48,13 +48,34 @@ up)
 file) # a mounted file changes on beta after its container started
   touch /docker/compose/40-monitoring/rules/hosts.yml
   ;;
+rules) # someone pushes a change to a file beta's 40-monitoring mounts
+  work
+  printf '# %s\n' "$(date +%s)" >> 40-monitoring/rules/hosts.yml
+  publish "fix(monitoring): change the rules on $host"
+  ;;
+broken) # someone pushes an image that does not exist to this host's 50-apps
+  work
+  sed -i 's|image: busybox:1.37|image: busybox:no-such-tag|' 50-apps/docker-compose.yml
+  publish "feat(apps): an image that does not exist on $host"
+  ;;
+unbreak) # and then fixes it
+  work
+  sed -i 's|image: busybox:no-such-tag|image: busybox:1.37|' 50-apps/docker-compose.yml
+  publish "fix(apps): back to an image that exists on $host"
+  ;;
+dirty) # someone edits a tracked file on the host and does not commit it
+  printf '# edited on the host\n' >> /docker/compose/50-apps/docker-compose.yml
+  ;;
+clean) # and undoes it
+  git -C /docker/compose-stack checkout -- .
+  ;;
 orphan) # a service is gone from the files and its container still runs
   docker run -d --name 50-apps-former-1 \
     --label com.docker.compose.project=50-apps --label com.docker.compose.service=former \
     --label com.docker.compose.oneoff=False busybox:1.37 sleep 1000000 > /dev/null
   ;;
 *)
-  echo "use change, new, pull, up, file or orphan" >&2
+  echo "use change, new, pull, up, file, orphan, rules, broken, unbreak, dirty or clean" >&2
   exit 1
   ;;
 esac

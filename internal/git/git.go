@@ -1,10 +1,14 @@
-// Package git reads a checkout without writing to it.
+// Package git reads a checkout, and moves it forward for a sync.
 package git
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,9 +47,11 @@ func (r *Repo) git(ctx context.Context, args ...string) (string, error) {
 func command(ctx context.Context, run run.Func, dir string, args ...string) (string, error) {
 	// The clone may belong to another user than the agent's. Without the
 	// optional locks, git status leaves the index alone. Nothing is there to
-	// answer a prompt.
+	// answer a prompt, and the checkout's hooks are a person's, not for the
+	// agent to run.
 	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=/", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "LC_ALL=C",
-		"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=*", "GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false"}
+		"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_0=safe.directory", "GIT_CONFIG_VALUE_0=*", "GIT_CONFIG_KEY_1=core.fsmonitor", "GIT_CONFIG_VALUE_1=false",
+		"GIT_CONFIG_KEY_2=core.hooksPath", "GIT_CONFIG_VALUE_2=/dev/null"}
 	out, _, err := run(ctx, dir, env, "git", args...)
 	return string(out), err
 }
@@ -62,11 +68,17 @@ func (r *Repo) Checkout(ctx context.Context) (Checkout, error) {
 		return Checkout{}, err
 	}
 	c.Prefix = strings.TrimSuffix(prefix, "\n")
-	changed, err := r.git(ctx, "status", "--porcelain", "--untracked-files=no")
+	// A submodule set to ignore = all would hide the edits in it.
+	changed, err := r.git(ctx, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=none")
 	if err != nil {
 		return Checkout{}, err
 	}
 	c.Changed = strings.Count(changed, "\n")
+	n, err := r.hidden(ctx)
+	if err != nil {
+		return Checkout{}, err
+	}
+	c.Changed += n
 	// These fail on a detached HEAD or a branch with no upstream, which is a
 	// state of the checkout like any other.
 	if branch, err := r.git(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
@@ -96,6 +108,77 @@ func (r *Repo) Checkout(ctx context.Context) (Checkout, error) {
 	return c, nil
 }
 
+// Top is the absolute path of the top of the work tree.
+func (r *Repo) Top(ctx context.Context) (string, error) {
+	out, err := r.git(ctx, "rev-parse", "--show-toplevel")
+	return strings.TrimSpace(out), err
+}
+
+// hidden counts the files git status does not look at, those marked
+// assume-unchanged or skip-worktree, that differ from the index: they can
+// hold a person's edits. A skip-worktree file that is not there is one a
+// sparse checkout leaves out. Like status, it goes over the whole work tree.
+func (r *Repo) hidden(ctx context.Context) (int, error) {
+	top, err := r.Top(ctx)
+	if err != nil {
+		return 0, err
+	}
+	out, err := command(ctx, r.Run, top, "ls-files", "-s", "-v", "-z")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, entry := range fields(out) {
+		// <tag> <mode> <object> <stage>\t<path>
+		head, path, ok := strings.Cut(entry, "\t")
+		f := strings.Fields(head)
+		if !ok || len(f) != 4 {
+			return 0, fmt.Errorf("git ls-files gave %q", entry)
+		}
+		tag, mode, object := f[0], f[1], f[2]
+		assumed := tag != strings.ToUpper(tag)
+		if !assumed && tag != "S" {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(top, path))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			if assumed {
+				n++
+			}
+			continue
+		case err != nil:
+			return 0, err
+		}
+		var now string
+		if mode == "120000" {
+			link, err := os.Readlink(filepath.Join(top, path))
+			if err != nil {
+				return 0, err
+			}
+			blob, err := command(ctx, r.Run, top, "cat-file", "blob", object)
+			if err != nil {
+				return 0, err
+			}
+			if blob != link {
+				n++
+			}
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			n++
+			continue
+		}
+		if now, err = command(ctx, r.Run, top, "hash-object", "--", path); err != nil {
+			return 0, err
+		}
+		if strings.TrimSpace(now) != object {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // History lists the commit that is checked out and up to n-1 before it, the
 // newest first.
 func (r *Repo) History(ctx context.Context, n int) ([]string, error) {
@@ -110,4 +193,76 @@ func (r *Repo) Tracked(ctx context.Context, path string) ([]string, error) {
 		return nil, err
 	}
 	return fields(out), nil
+}
+
+// GitDir is the absolute path of the checkout's .git directory.
+func (r *Repo) GitDir(ctx context.Context) (string, error) {
+	out, err := r.git(ctx, "rev-parse", "--absolute-git-dir")
+	return strings.TrimSpace(out), err
+}
+
+// Show returns a file of a commit by its path from the top of the
+// repository, and false when the commit has no such file.
+func (r *Repo) Show(ctx context.Context, commit, path string) ([]byte, bool, error) {
+	return show(ctx, r.Run, r.Dir, commit, path)
+}
+
+func show(ctx context.Context, run run.Func, dir, commit, path string) ([]byte, bool, error) {
+	out, err := command(ctx, run, dir, "ls-tree", "-z", "--full-tree", "--name-only", commit, "--", path)
+	if err != nil {
+		return nil, false, err
+	}
+	if !slices.Contains(fields(out), path) {
+		return nil, false, nil
+	}
+	out, err = command(ctx, run, dir, "cat-file", "blob", commit+":"+path)
+	return []byte(out), err == nil, err
+}
+
+// Bring fetches commit, the tip of branch, into the checkout from the
+// repository at from: the agent's own copy, so the checkout's remote and the
+// key it needs stay a person's. It moves no branch and changes no file.
+func (r *Repo) Bring(ctx context.Context, from, branch, commit string) error {
+	if _, err := r.git(ctx, "fetch", "--quiet", "--no-tags", from, "refs/heads/"+branch); err != nil {
+		return err
+	}
+	got, err := r.git(ctx, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(got) != commit {
+		return fmt.Errorf("%s moved on to %s while the sync started", branch, strings.TrimSpace(got))
+	}
+	return nil
+}
+
+// FastForward brings the branch that is checked out forward to commit, which
+// Bring fetched. The checkout's remote-tracking branch for it moves too, when
+// that remote is url and it is a fast-forward, so the checkout looks as it
+// would after a pull.
+func (r *Repo) FastForward(ctx context.Context, branch, commit, url string) error {
+	// Git would overwrite an ignored file, such as the host's .env, with one a
+	// commit adds by the same name; this way the merge stops instead.
+	if _, err := r.git(ctx, "merge", "--ff-only", "--no-overwrite-ignore", "--quiet", commit); err != nil {
+		return err
+	}
+	up, err := r.git(ctx, "rev-parse", "--symbolic-full-name", "@{upstream}")
+	ref := strings.TrimSpace(up)
+	remote, ok := strings.CutPrefix(strings.TrimSuffix(ref, "/"+branch), "refs/remotes/")
+	if err != nil || !ok || !strings.HasSuffix(ref, "/"+branch) {
+		return nil
+	}
+	// The upstream can be another repository than the one followed.
+	if got, err := r.git(ctx, "remote", "get-url", remote); err != nil || strings.TrimSpace(got) != url {
+		return nil
+	}
+	old, err := r.git(ctx, "rev-parse", "--verify", ref)
+	if old = strings.TrimSpace(old); err == nil && old != commit {
+		if _, err := r.git(ctx, "merge-base", "--is-ancestor", old, commit); err == nil {
+			// The old value makes it fail if a fetch moved it meanwhile,
+			// which leaves it as that fetch did.
+			r.git(ctx, "update-ref", ref, commit, old)
+		}
+	}
+	return nil
 }

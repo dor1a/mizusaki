@@ -1,6 +1,7 @@
 // Package web serves the server's pages: the applications of every host, and
-// one application with its services and what Git has for it that the host
-// does not. Nothing on them changes anything.
+// one application with its services, what Git has for it that the host does
+// not, and its syncs. A sync (R29) is the one thing they change, and only as
+// a POST from the pages themselves (R34).
 //
 // A page comes without the state, and each host's part of it loads by itself
 // with HTMX, so a host that does not answer holds up no other.
@@ -22,6 +23,7 @@ import (
 	"unicode"
 
 	"github.com/dor1a/mizusaki/internal/auth"
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/server"
@@ -60,6 +62,7 @@ func New(cfg Config) (*Server, error) {
 		"short": func(commit string) string { return commit[:min(7, len(commit))] },
 		"local": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") },
 		"ago":   s.ago,
+		"took":  took,
 		"class": class,
 		"many":  many,
 	}).ParseFS(templateFS, "templates/*.html")
@@ -82,6 +85,11 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("GET /apps/{host}/{app}", s.app)
 	app.HandleFunc("GET /apps/{host}/{app}/status", s.appStatus)
 	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
+	app.HandleFunc("GET /apps/{host}/{app}/history", s.appHistory)
+	app.HandleFunc("POST /apps/{host}/{app}/sync", s.appSync)
+	// A POST from another site, which a signed-in browser would send with
+	// its cookie, is refused (R34).
+	guarded := http.NewCrossOriginProtection().Handler(app)
 
 	static, _ := fs.Sub(staticFS, "static")
 	mux := http.NewServeMux()
@@ -92,9 +100,9 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /oauth/callback", a.Callback)
 		mux.HandleFunc("GET /logout", a.Logout)
 		mux.HandleFunc("GET /signed-out", s.signedOut)
-		mux.Handle("/", a.Require(app))
+		mux.Handle("/", a.Require(guarded))
 	} else {
-		mux.Handle("/", app)
+		mux.Handle("/", guarded)
 	}
 	return securityHeaders(mux)
 }
@@ -245,6 +253,9 @@ func notes(st status.Stack) []string {
 	if st.Err != "" {
 		list = append(list, st.Err)
 	}
+	if l := st.Last; l != nil && l.Result == history.Failed {
+		list = append(list, "the last sync failed: "+l.Err)
+	}
 	if p := st.Pending; p != nil {
 		what := many(len(p.Files), "file") + " changed in Git, not on the host yet"
 		if st.New {
@@ -356,6 +367,55 @@ func (s *Server) appDiff(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "app-diff", v)
 }
 
+// historyView is the syncs of an application.
+type historyView struct {
+	Runs []history.Run
+	Err  string
+}
+
+func (s *Server) appHistory(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	var v historyView
+	runs, err := a.History(r.Context(), r.PathValue("app"))
+	if err != nil && !errors.Is(err, server.ErrNoStack) {
+		v.Err = err.Error()
+	}
+	v.Runs = runs
+	s.render(w, http.StatusOK, "app-history", v)
+}
+
+// syncView is the answer to a sync.
+type syncView struct {
+	Run history.Run
+	Err string
+}
+
+// appSync asks the host's agent to sync the application. The page shows
+// how it goes through its status and its history, which it reloads.
+func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	user := "anonymous"
+	if u := auth.UserFrom(r.Context()); u != nil {
+		user = u.Name
+	}
+	var v syncView
+	run, err := a.Sync(r.Context(), r.PathValue("app"), user)
+	if err != nil {
+		v.Err = err.Error()
+	} else {
+		v.Run = run
+		s.cfg.Log.Info("sync asked", "host", a.Name, "app", run.Stack, "user", user)
+	}
+	w.Header().Set("HX-Trigger", "synced")
+	s.render(w, http.StatusOK, "app-sync", v)
+}
+
 // notice is a page with one message.
 type notice struct {
 	Title, Text  string
@@ -381,13 +441,13 @@ func (s *Server) authError(w http.ResponseWriter, _ *http.Request, code int, why
 // class is the color of a sync status or a health.
 func class(v any) string {
 	switch v {
-	case status.Synced, status.Healthy:
+	case status.Synced, status.Healthy, history.Succeeded:
 		return "good"
 	case status.OutOfSync:
 		return "warn"
-	case status.Progressing:
+	case status.Progressing, history.Running:
 		return "busy"
-	case status.Degraded, status.Missing:
+	case status.Degraded, status.Missing, history.Failed:
 		return "bad"
 	}
 	return ""
@@ -414,4 +474,12 @@ func (s *Server) ago(t time.Time) string {
 		return fmt.Sprintf("%dh ago", int(d/time.Hour))
 	}
 	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+}
+
+// took is how long a sync ran, or "" while it runs.
+func took(r history.Run) string {
+	if r.Finished.IsZero() {
+		return ""
+	}
+	return r.Finished.Sub(r.Started).Round(time.Second).String()
 }

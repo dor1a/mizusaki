@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 )
 
@@ -64,15 +66,47 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 // Diff asks for what Git has for a stack and the host does not.
 func (a *Agent) Diff(ctx context.Context, stack string) (protocol.Diff, error) {
 	var d protocol.Diff
-	return d, a.get(ctx, strings.Replace(protocol.PathDiff, "{stack}", url.PathEscape(stack), 1), &d)
+	return d, a.get(ctx, stackPath(protocol.PathDiff, stack), &d)
+}
+
+// Sync asks the agent to sync a stack for user. It answers once the sync has
+// started, with the run it started, or with why it did not start one.
+func (a *Agent) Sync(ctx context.Context, stack, user string) (history.Run, error) {
+	var r history.Run
+	return r, a.call(ctx, http.MethodPost, stackPath(protocol.PathSync, stack), protocol.SyncRequest{User: user}, &r)
+}
+
+// History asks for the syncs of a stack, the newest first.
+func (a *Agent) History(ctx context.Context, stack string) ([]history.Run, error) {
+	var runs []history.Run
+	return runs, a.get(ctx, stackPath(protocol.PathHistory, stack), &runs)
+}
+
+func stackPath(path, stack string) string {
+	return strings.Replace(path, "{stack}", url.PathEscape(stack), 1)
 }
 
 func (a *Agent) get(ctx context.Context, path string, out any) error {
+	return a.call(ctx, http.MethodGet, path, nil, out)
+}
+
+func (a *Agent) call(ctx context.Context, method, path string, in, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, callLimit)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.url+path, nil)
+	var payload io.Reader
+	if in != nil {
+		data, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, a.url+path, payload)
 	if err != nil {
 		return err
+	}
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	req.Header.Set(protocol.VersionHeader, protocol.Version)
@@ -103,7 +137,7 @@ func (a *Agent) get(ctx context.Context, path string, out any) error {
 	if resp.StatusCode == http.StatusNotFound {
 		return ErrNoStack
 	}
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode/100 != 2 {
 		var e protocol.Error
 		if json.Unmarshal(body, &e) != nil || e.Error == "" {
 			e.Error = resp.Status

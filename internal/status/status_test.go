@@ -25,7 +25,7 @@ func container(edit func(*docker.Container)) docker.Container {
 
 func input(want compose.Service, have ...docker.Container) Input {
 	return Input{Stack: "s", Project: compose.Project{Name: "s", Services: []compose.Service{want}}, Dir: "/d/s", Version: "5.6.1",
-		Containers: have, Changed: func(compose.Service, time.Time) ([]string, error) { return nil, nil }, Now: now}
+		Containers: have, Changed: func(compose.Service, docker.Container) ([]string, error) { return nil, nil }, Now: now}
 }
 
 func TestCompareService(t *testing.T) {
@@ -96,9 +96,9 @@ func TestCompareService(t *testing.T) {
 func TestCompareFiles(t *testing.T) {
 	web := compose.Service{Name: "web", Hash: "h", Scale: 1}
 	in := input(web, container(nil))
-	in.Changed = func(_ compose.Service, since time.Time) ([]string, error) {
-		if !since.Equal(now.Add(-time.Hour)) {
-			t.Errorf("asked since %s", since)
+	in.Changed = func(_ compose.Service, ct docker.Container) ([]string, error) {
+		if !ct.StartedAt.Equal(now.Add(-time.Hour)) {
+			t.Errorf("asked about a container started at %s", ct.StartedAt)
 		}
 		return []string{"a.conf", "b.conf", "c.conf"}, nil
 	}
@@ -106,7 +106,7 @@ func TestCompareFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := st.Services[0]; s.Sync != OutOfSync || s.Why[0] != "changed since it started: a.conf and 2 more" {
+	if s := st.Services[0]; s.Sync != OutOfSync || !s.Mounts || s.Why[0] != "3 files it mounts changed since it started" {
 		t.Errorf("got %+v", s)
 	}
 
@@ -126,7 +126,7 @@ func TestCompareFiles(t *testing.T) {
 		t.Errorf("a typo in the label: %v", err)
 	}
 	in.Project.Services[0].Labels = nil
-	in.Changed = func(compose.Service, time.Time) ([]string, error) { return nil, errors.New("no git") }
+	in.Changed = func(compose.Service, docker.Container) ([]string, error) { return nil, errors.New("no git") }
 	if _, err := Compare(in); err == nil || err.Error() != "web: no git" {
 		t.Errorf("got %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/dor1a/mizusaki/internal/auth"
 	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/server"
 	"github.com/dor1a/mizusaki/internal/status"
@@ -25,7 +26,7 @@ func report() protocol.Report {
 		Checkout: git.Checkout{Commit: "aaaaaaaaaa", Branch: "main"},
 		Source:   &protocol.Source{Branch: "main", Commit: "bbbbbbbbbb", Behind: 2, Fetched: git.Fetched{Tried: now, At: now.Add(-3 * time.Minute)}},
 		Stacks: []status.Stack{
-			{Name: "10-edge", Sync: status.Synced, Health: status.Healthy, Services: []status.Service{
+			{Name: "10-edge", Sync: status.Synced, Health: status.Healthy, Manual: true, Services: []status.Service{
 				{Name: "proxy", Sync: status.Synced, Health: status.Healthy},
 				{Name: "init", Sync: status.Synced, Health: status.Completed, Why: []string{"finished and removed"}},
 			}},
@@ -36,6 +37,7 @@ func report() protocol.Report {
 					{Name: "c", Sync: status.Synced, Health: status.Progressing, Why: []string{"up for 3s"}},
 				},
 				Orphans: []status.Orphan{{ID: "0123456789ab", Service: "former"}},
+				Last:    &history.Run{ID: "r2", Stack: "50-apps", Result: history.Failed, Err: "`./stack.sh 50-apps up -d` exited with code 1"},
 				Pending: &git.Pending{Files: []string{"h/50-apps/x"}, Commits: []git.Commit{{ID: "cccccccccc", Author: "Ann", Time: now, Subject: "feat: <b>x</b>"}}}},
 			{Name: "60-new", Sync: status.OutOfSync, Health: status.Missing, New: true, Pending: &git.Pending{Files: []string{"h/60-new/docker-compose.yml"}}},
 			{Name: "70-odd", Sync: status.Unknown, Err: "no value for HOST"},
@@ -60,15 +62,33 @@ old mode 100644
 new mode 100755
 `
 
+// asked holds the sync requests the fake agent got.
+var asked []protocol.SyncRequest
+
 // pages serves a host that answers, up, and one that does not, down.
 func pages(t *testing.T, a *auth.Auth) http.Handler {
+	asked = nil
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(protocol.VersionHeader, protocol.Version)
-		switch r.URL.Path {
-		case protocol.PathStatus:
+		switch r.Method + " " + r.URL.Path {
+		case "GET " + protocol.PathStatus:
 			json.NewEncoder(w).Encode(report())
-		case "/api/v1/stacks/50-apps/diff":
+		case "GET /api/v1/stacks/50-apps/diff":
 			json.NewEncoder(w).Encode(protocol.Diff{From: "aaaaaaaaaa", To: "bbbbbbbbbb", Text: diffText})
+		case "POST /api/v1/stacks/50-apps/sync":
+			var req protocol.SyncRequest
+			json.NewDecoder(r.Body).Decode(&req)
+			asked = append(asked, req)
+			w.WriteHeader(http.StatusAccepted)
+			json.NewEncoder(w).Encode(history.Run{ID: "r3", Stack: "50-apps", User: req.User, Started: now, Result: history.Running})
+		case "POST /api/v1/stacks/60-new/sync":
+			w.WriteHeader(http.StatusConflict)
+			json.NewEncoder(w).Encode(protocol.Error{Error: "a sync of 50-apps is running on this host"})
+		case "GET /api/v1/stacks/50-apps/history":
+			json.NewEncoder(w).Encode([]history.Run{
+				{ID: "r2", Stack: "50-apps", User: "Ann", From: "aaaaaaaaaa", To: "bbbbbbbbbb", Started: now.Add(-time.Hour), Finished: now.Add(-59 * time.Minute), Result: history.Failed, Err: "`./stack.sh 50-apps up -d` exited with code 1"},
+				{ID: "r1", Stack: "50-apps", User: "Bob", From: "9999999999", To: "aaaaaaaaaa", Started: now.Add(-2 * time.Hour), Finished: now.Add(-2*time.Hour + 42*time.Second), Result: history.Succeeded, Recreated: []string{"a", "c"}},
+			})
 		default:
 			w.WriteHeader(404)
 		}
@@ -108,7 +128,7 @@ func TestPages(t *testing.T) {
 	}{
 		{"/", 200, []string{`hx-get="/hosts/up"`, `hx-get="/hosts/down"`}, nil},
 		{"/hosts/up", 200, []string{"4 applications", "2 OutOfSync", "2 not healthy", "1 Unknown", "2 commits ahead", "3m ago", `href="/apps/up/50-apps"`,
-			"1 file changed in Git, not on the host yet", "a: configuration differs", "b: its health check fails", "and 2 more",
+			"the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",
 			"new in Git, not on the host yet", "no value for HOST"}, []string{"finished and removed", "<html"}},
 		{"/hosts/down", 200, []string{"the agent cannot be reached"}, []string{"applications", "checkout"}},
 		{"/hosts/nope", 404, []string{"no host of that name"}, nil},
@@ -197,5 +217,55 @@ func TestSourceIssue(t *testing.T) {
 		if got := sourceIssue(c.src); got != c.want {
 			t.Errorf("%+v: got %q", c.src, got)
 		}
+	}
+}
+
+func post(h http.Handler, path, site string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", path, nil)
+	r.Header.Set("Sec-Fetch-Site", site)
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func TestSync(t *testing.T) {
+	h := pages(t, nil)
+	body := func(w *httptest.ResponseRecorder) string { return w.Body.String() }
+	st := body(get(h, "/apps/up/50-apps/status"))
+	if !strings.Contains(st, `hx-post="/apps/up/50-apps/sync"`) {
+		t.Errorf("no sync button: %s", st)
+	}
+	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, "hx-post") || !strings.Contains(st, "synced by hand only") {
+		t.Errorf("a manual application: %s", st)
+	}
+	if host := body(get(h, "/hosts/up")); !strings.Contains(host, "the last sync failed: `./stack.sh 50-apps up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
+		t.Errorf("host page: %s", host)
+	}
+
+	w := post(h, "/apps/up/50-apps/sync", "same-origin")
+	if w.Code != 200 || !strings.Contains(body(w), "The sync of 50-apps started") || w.Header().Get("HX-Trigger") != "synced" {
+		t.Errorf("sync: %d %v %s", w.Code, w.Header(), body(w))
+	}
+	if len(asked) != 1 || asked[0].User != "anonymous" {
+		t.Errorf("the agent was asked %+v", asked)
+	}
+	if w := post(h, "/apps/up/50-apps/sync", "cross-site"); w.Code != http.StatusForbidden || len(asked) != 1 {
+		t.Errorf("a POST from another site: %d, asked %d times", w.Code, len(asked))
+	}
+	if w := post(h, "/apps/up/60-new/sync", "same-origin"); !strings.Contains(body(w), "The sync did not start: a sync of 50-apps is running on this host") {
+		t.Errorf("refused: %s", body(w))
+	}
+	if w := post(h, "/apps/down/50-apps/sync", "same-origin"); !strings.Contains(body(w), "The sync did not start: the agent cannot be reached") {
+		t.Errorf("a host that is down: %s", body(w))
+	}
+
+	hist := body(get(h, "/apps/up/50-apps/history"))
+	for _, want := range []string{"Failed", "exited with code 1", "<code>aaaaaaa</code> → <code>bbbbbbb</code>", "<div>a</div><div>c</div>", "Bob", "42s"} {
+		if !strings.Contains(hist, want) {
+			t.Errorf("history has no %q: %s", want, hist)
+		}
+	}
+	if hist := body(get(h, "/apps/up/10-edge/history")); !strings.Contains(hist, "No syncs yet.") {
+		t.Errorf("no history: %s", hist)
 	}
 }

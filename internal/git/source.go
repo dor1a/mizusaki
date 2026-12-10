@@ -53,7 +53,16 @@ type Pending struct {
 	Paths []string `json:"-"`
 }
 
-func (s *Source) copyDir() string  { return filepath.Join(s.Dir, "repo.git") }
+func (s *Source) copyDir() string { return filepath.Join(s.Dir, "repo.git") }
+
+// CopyDir is where the copy is, for a checkout to fetch from.
+func (s *Source) CopyDir() string { return s.copyDir() }
+
+// Show returns a file of a commit by its path from the top of the
+// repository, and false when the commit has no such file.
+func (s *Source) Show(ctx context.Context, commit, path string) ([]byte, bool, error) {
+	return show(ctx, s.Run, s.copyDir(), commit, path)
+}
 func (s *Source) noteFile() string { return filepath.Join(s.Dir, "fetched.json") }
 func (s *Source) ref() string      { return "refs/heads/" + s.Branch }
 

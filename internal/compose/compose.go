@@ -104,7 +104,8 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 var stackName = regexp.MustCompile(`^[0-9][0-9]-`)
 
 // IsStack reports whether a directory of this name can be a stack: it starts
-// with a two-digit tier.
+// with a two-digit tier. internal/history keeps a history, and so a sync, for
+// a narrower set of names.
 func IsStack(name string) bool { return stackName.MatchString(name) }
 
 // Stacks lists the stacks in Dir in the order they are brought up: the

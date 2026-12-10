@@ -12,6 +12,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/docker"
 	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/history"
 )
 
 // Sync is whether the containers are the ones the files describe.
@@ -58,6 +59,9 @@ type Service struct {
 	Sync   Sync     `json:"sync"`
 	Health Health   `json:"health"`
 	Why    []string `json:"why,omitempty"`
+	// Mounts is set when files mounted into it changed since its container
+	// was made. Compose does not see that, so a sync recreates it.
+	Mounts bool `json:"mounts,omitempty"`
 }
 
 // Stack is the status of one stack.
@@ -76,6 +80,10 @@ type Stack struct {
 	// New is set for a stack that is in Git only: the checkout does not have
 	// it yet.
 	New bool `json:"new,omitempty"`
+	// Manual is set for a stack that is synced by hand only (R32).
+	Manual bool `json:"manual,omitempty"`
+	// Last is its newest sync, nil when it was never synced.
+	Last *history.Run `json:"last,omitempty"`
 	// Err is why the status is Unknown.
 	Err string `json:"error,omitempty"`
 }
@@ -109,8 +117,8 @@ type Input struct {
 	// Containers are those of the project.
 	Containers []docker.Container
 	// Changed returns the tracked files mounted into a service that changed
-	// after a time.
-	Changed func(compose.Service, time.Time) ([]string, error)
+	// since one of its containers was made.
+	Changed func(compose.Service, docker.Container) ([]string, error)
 	// Known are the services in every profile. Those outside Project have no
 	// status of their own and are no orphans.
 	Known []string
@@ -189,16 +197,19 @@ func (in *Input) service(want compose.Service, have []docker.Container) (Service
 			// It reads its files when it starts.
 			continue
 		}
-		files, err := in.Changed(want, ct.StartedAt)
+		files, err := in.Changed(want, ct)
 		if err != nil {
 			return Service{}, err
 		}
 		if len(files) > 0 {
-			why := "changed since it started: " + files[0]
-			if n := len(files) - 1; n > 0 {
-				why += fmt.Sprintf(" and %d more", n)
+			// Only how many: a path in a mount can be chosen by a value
+			// from an .env file (R27).
+			why := "a file it mounts changed since it started"
+			if n := len(files); n > 1 {
+				why = fmt.Sprintf("%d files it mounts changed since it started", n)
 			}
 			outOfSync(why)
+			s.Mounts = true
 		}
 	}
 	return s, nil

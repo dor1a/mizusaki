@@ -60,6 +60,10 @@ LOCAL     = docker compose -f deploy/local/compose.yaml
 #	make local-alpha-change  a change to alpha's 50-apps arrives in Git
 #	make local-alpha-pull    someone pulls on alpha
 #	make local-alpha-up      someone brings alpha's stacks up
+#	make local-beta-rules    a change to a file beta's 40-monitoring mounts
+#	make local-alpha-broken  an image that does not exist, for a sync that fails
+#	make local-alpha-dirty   an uncommitted edit on alpha, which a sync refuses
+#	                         (local-alpha-clean undoes it)
 local: local-down
 	docker build -q --target server --build-arg VERSION=$(VERSION) -t mizusaki:local .
 	docker build -q --target agent --build-arg VERSION=$(VERSION) -t mizusaki-agent:local .

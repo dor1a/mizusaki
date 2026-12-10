@@ -7,21 +7,32 @@ import (
 	"time"
 
 	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/status"
 )
 
 // Version goes up when a message changes so that the other side would
 // misread it. Each side sends its own in VersionHeader and refuses another.
 const (
-	Version       = "1"
+	Version       = "2"
 	VersionHeader = "Mizusaki-Protocol"
 )
 
-// Paths the agent serves with the token. PathDiff takes the name of a stack.
+// Paths the agent serves with the token. The others take the name of a
+// stack. PathSync is a POST of a SyncRequest.
 const (
-	PathStatus = "/api/v1/status"
-	PathDiff   = "/api/v1/stacks/{stack}/diff"
+	PathStatus  = "/api/v1/status"
+	PathDiff    = "/api/v1/stacks/{stack}/diff"
+	PathSync    = "/api/v1/stacks/{stack}/sync"
+	PathHistory = "/api/v1/stacks/{stack}/history"
 )
+
+// SyncRequest asks an agent to sync one stack. It answers 202 with the
+// history.Run it started, or 409 with why it did not.
+type SyncRequest struct {
+	// User is who asks, as the server names them.
+	User string `json:"user"`
+}
 
 // Report is the state of a host's stacks at one time.
 type Report struct {
@@ -34,6 +45,11 @@ type Report struct {
 	Checkout git.Checkout   `json:"checkout"`
 	Source   *Source        `json:"source,omitempty"`
 	Stacks   []status.Stack `json:"stacks"`
+	// Settings is why the settings in the repository cannot be read. No
+	// stack can be synced until they can.
+	Settings string `json:"settings,omitempty"`
+	// Syncing is the sync that runs on the host now, nil when none does.
+	Syncing *history.Run `json:"syncing,omitempty"`
 }
 
 // Source is the branch in Git the host follows, as the agent last fetched it.

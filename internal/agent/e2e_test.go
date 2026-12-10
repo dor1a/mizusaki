@@ -320,7 +320,7 @@ func TestE2EStatus(t *testing.T) {
 	h.check("a file Git does not track", true, initDone)
 	h.write("50-apps/web/b.conf", "two\n")
 	st = h.check("mounted file", true, initDone, "web: OutOfSync Healthy")
-	if why := strings.Join(st.Services[3].Why, " "); why != "changed since it started: web/b.conf" {
+	if why := strings.Join(st.Services[3].Why, " "); why != "a file it mounts changed since it started" {
 		t.Errorf("mounted file: %q", why)
 	}
 	h.sh("docker restart 50-apps-web-1")

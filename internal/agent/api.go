@@ -2,15 +2,21 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/protocol"
 )
@@ -28,6 +34,10 @@ const (
 	catchUpLimit = 10 * time.Second
 	// maxDiff is how much of a diff is sent.
 	maxDiff = 512 << 10
+	// syncLimit ends a sync that hangs.
+	syncLimit = 15 * time.Minute
+	// maxUser is the longest name a sync is asked for by.
+	maxUser = 200
 )
 
 // API answers the server (R20) and follows Git.
@@ -47,9 +57,17 @@ type API struct {
 	caughtUp string
 	// catchUpLimit is how long a report waits for a fetch.
 	catchUpLimit time.Duration
+	// stale makes the next report a new one: a sync started or ended.
+	stale atomic.Bool
 
 	fetching sync.Mutex
 	failing  bool
+
+	// syncing is held while a sync runs, so one runs at a time (R9, R29).
+	syncing sync.Mutex
+	running atomic.Pointer[history.Run]
+	// syncLimit is how long a sync may take.
+	syncLimit time.Duration
 }
 
 // NewAPI returns the API of a. The server has to send token.
@@ -57,7 +75,13 @@ func NewAPI(a *Agent, c Config, token string, log *slog.Logger) (*API, error) {
 	if len(token) < MinTokenLength {
 		return nil, fmt.Errorf("MIZUSAKI_AGENT_TOKEN must be at least %d characters; `openssl rand -hex 32` makes one", MinTokenLength)
 	}
-	return &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit}, nil
+	// A sync that was running when the agent last stopped did not end.
+	if a != nil {
+		if err := a.history.Interrupted(a.now()); err != nil {
+			log.Error("history", "err", err)
+		}
+	}
+	return &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit, syncLimit: syncLimit}, nil
 }
 
 // Follow fetches from Git on schedule until ctx ends.
@@ -82,7 +106,7 @@ func (s *API) fetch(ctx context.Context) {
 	s.fetchLocked(ctx)
 }
 
-func (s *API) fetchLocked(ctx context.Context) {
+func (s *API) fetchLocked(ctx context.Context) error {
 	limited, cancel := context.WithTimeout(ctx, fetchLimit)
 	defer cancel()
 	err := s.agent.source.Fetch(limited)
@@ -94,13 +118,21 @@ func (s *API) fetchLocked(ctx context.Context) {
 		s.log.Info("fetch works again")
 	}
 	s.failing = err != nil
+	return err
+}
+
+// fetchNow fetches for a sync, after any fetch that runs.
+func (s *API) fetchNow(ctx context.Context) error {
+	s.fetching.Lock()
+	defer s.fetching.Unlock()
+	return s.fetchLocked(ctx)
 }
 
 // report returns the state of the stacks, worked out now or a moment ago.
 func (s *API) report() (protocol.Report, error) {
 	s.reading.Lock()
 	defer s.reading.Unlock()
-	if !s.at.IsZero() && time.Since(s.at) < fresh {
+	if !s.stale.Swap(false) && !s.at.IsZero() && time.Since(s.at) < fresh {
 		return s.last, s.lastErr
 	}
 	// Not the context of the request: others wait for the same report.
@@ -158,6 +190,8 @@ func (s *API) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET "+protocol.PathStatus, s.status)
 	api.HandleFunc("GET "+protocol.PathDiff, s.diff)
+	api.HandleFunc("POST "+protocol.PathSync, s.sync)
+	api.HandleFunc("GET "+protocol.PathHistory, s.history)
 	mux := http.NewServeMux()
 	httpd.Health(mux)
 	mux.Handle("/", s.guard(api))
@@ -189,7 +223,114 @@ func (s *API) status(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
+	r.Syncing = s.running.Load()
 	answer(w, http.StatusOK, r)
+}
+
+// sync starts a sync of one stack (R29) and answers before it ends.
+func (s *API) sync(w http.ResponseWriter, req *http.Request) {
+	stack := req.PathValue("stack")
+	var body protocol.SyncRequest
+	if err := json.NewDecoder(io.LimitReader(req.Body, 4<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "the request is not a sync request")
+		return
+	}
+	body.User = strings.TrimSpace(body.User)
+	if body.User == "" || len(body.User) > maxUser {
+		fail(w, http.StatusBadRequest, "a sync needs the name of who asks for it")
+		return
+	}
+	if !s.syncing.TryLock() {
+		what := "a sync"
+		if r := s.running.Load(); r != nil {
+			what = "a sync of " + r.Stack
+		}
+		fail(w, http.StatusConflict, what+" is running on this host; try again when it ends")
+		return
+	}
+	started := false
+	defer func() {
+		if !started {
+			s.syncing.Unlock()
+		}
+	}()
+	lock, err := s.agent.lock()
+	if errors.Is(err, errLocked) {
+		fail(w, http.StatusConflict, err.Error())
+		return
+	} else if err != nil {
+		s.log.Error("sync lock", "err", err)
+		fail(w, http.StatusInternalServerError, "the host's sync lock cannot be taken")
+		return
+	}
+	defer func() {
+		if !started {
+			lock.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), statusLimit)
+	defer cancel()
+	// A report of now, not of a moment ago: the checkout may have changed.
+	s.stale.Store(true)
+	r, err := s.report()
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
+	if err := s.agent.check(ctx, r, stack); err != nil {
+		code := http.StatusConflict
+		if errors.Is(err, errNoStack) {
+			code = http.StatusNotFound
+		}
+		fail(w, code, err.Error())
+		return
+	}
+	run := history.Run{ID: newID(s.agent.now()), Stack: stack, User: body.User, From: r.Checkout.Commit,
+		Started: s.agent.now().UTC(), Result: history.Running}
+	if err := s.agent.history.Put(run); err != nil {
+		s.log.Error("history", "err", err)
+		fail(w, http.StatusInternalServerError, "the history of syncs cannot be written")
+		return
+	}
+	s.running.Store(&run)
+	s.stale.Store(true)
+	started = true
+	s.log.Info("sync started", "stack", stack, "user", body.User)
+	go func(run history.Run) {
+		defer s.syncing.Unlock()
+		defer lock.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), s.syncLimit)
+		defer cancel()
+		s.agent.deploy(withLock(ctx, lock), &run, s.fetchNow)
+		if err := s.agent.history.Put(run); err != nil {
+			s.log.Error("history", "err", err)
+		}
+		s.running.Store(nil)
+		s.stale.Store(true)
+		s.log.Info("sync ended", "stack", run.Stack, "result", run.Result, "err", run.Err, "recreated", run.Recreated)
+	}(run)
+	answer(w, http.StatusAccepted, run)
+}
+
+// history answers the syncs of a stack, the newest first.
+func (s *API) history(w http.ResponseWriter, req *http.Request) {
+	runs, err := s.agent.history.Runs(req.PathValue("stack"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if runs == nil {
+		runs = []history.Run{}
+	}
+	answer(w, http.StatusOK, runs)
+}
+
+// newID names a sync by when it started, and a random part for two in the
+// same second.
+func newID(now time.Time) string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return now.UTC().Format("20060102T150405Z") + "-" + hex.EncodeToString(b)
 }
 
 func (s *API) diff(w http.ResponseWriter, req *http.Request) {

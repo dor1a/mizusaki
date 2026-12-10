@@ -9,7 +9,7 @@
 </div>
 
 > [!NOTE]
-> This is a draft. The web UI shows the state of every host's stacks, and nothing is deployed yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
+> This is a draft. The web UI shows the state of every host's stacks and syncs one by hand. Automatic sync is not there yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
 
 ## What it will do
 
@@ -35,7 +35,17 @@ A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
 ## What works now
 
-The server asks the agent on each host and shows every stack: whether it matches Git, how its containers run, and why not if so. A change shows once it is in Git, before anyone pulls it, with its commits and the diff. Agents fetch into a copy of their own, so the checkout and the containers stay as they are.
+The server asks the agent on each host and shows every stack: whether it matches Git, how its containers run, and why not if so. A change shows once it is in Git, before anyone pulls it, with its commits and the diff. Agents fetch into a copy of their own, so the checkout and the containers stay as they are until someone syncs.
+
+The Sync button on an application's page asks its host's agent to sync that one stack. The agent moves the checkout forward to the branch in Git, runs `./stack.sh <stack> up -d` from the path people use, and makes again the services whose mounted files changed. It refuses while the checkout has uncommitted changes or commits Git does not have, and one sync runs at a time on a host. Each sync is kept on the agent with who asked for it, the commits, the result and the services it made again, but not what the commands printed, since that can hold values from `.env` files. The agent runs as the user who owns the checkout, so the files it writes keep their owner.
+
+Stacks that stay manual, such as the VPN and the agents themselves, are listed in `.cd/mizusaki.json` at the top of the repository:
+
+```json
+{
+  "manual": ["*/00-host", "*/02-socket"]
+}
+```
 
 To try it on one machine, with two throwaway Docker hosts that run inside containers:
 
@@ -44,6 +54,9 @@ make local                # then open http://127.0.0.1:7787
 make local-alpha-change   # a change to a stack of alpha arrives in Git
 make local-alpha-pull     # someone pulls it on alpha
 make local-alpha-up       # someone brings the stacks up
+make local-beta-rules     # a change to a file beta's 40-monitoring mounts
+make local-alpha-broken   # an image that does not exist, for a sync that fails
+make local-alpha-dirty    # an uncommitted edit, which a sync refuses
 make local-down
 ```
 
@@ -59,7 +72,7 @@ STACK         SYNC       HEALTH    SERVICES
 50-apps       OutOfSync  Degraded  9
 
 20-datastore/postgres-init: Synced, Completed: finished and removed, or not run yet
-50-apps/homepage: OutOfSync, Healthy: changed since it started: homepage/services.yaml
+50-apps/homepage: OutOfSync, Healthy: a file it mounts changed since it started
 50-apps/wallos: Synced, Degraded: its health check fails
 ```
 

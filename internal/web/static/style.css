@@ -149,8 +149,9 @@ main.solo { width: min(1120px, 100% - 32px); margin-inline: auto; padding: 20px 
 }
 
 a { color: var(--accent); }
-a.button.primary { display: inline-block; padding: 8px 18px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-weight: 700; text-decoration: none; }
-a.button.primary:hover { filter: brightness(1.06); }
+.button.primary { display: inline-block; padding: 8px 18px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+.button.primary:hover { filter: brightness(1.06); }
+.button.primary:disabled, .button.primary.htmx-request { opacity: 0.6; cursor: progress; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 
 .msg { margin: 0 0 12px; overflow-wrap: anywhere; }
@@ -163,6 +164,8 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .crumb a:hover { color: var(--accent); }
 .section-title { margin: 24px 0 10px; font-size: 16px; }
 .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 14px; }
+.actions { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.actions:empty { display: none; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 16px; }
 .card.empty { color: var(--muted); }
 .notice { max-width: 520px; margin: 40px auto; text-align: center; }
@@ -178,6 +181,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .chip.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); border-color: transparent; color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
 .chip.bad { background: var(--error-weak); border-color: transparent; color: color-mix(in srgb, var(--error) 75%, var(--text)); }
+.chip.busy { background: var(--accent-weak); border-color: transparent; color: var(--accent); }
 
 table.list { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
 table.list th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); }

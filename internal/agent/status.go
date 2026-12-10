@@ -3,9 +3,12 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +21,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/docker"
 	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/run"
 	"github.com/dor1a/mizusaki/internal/status"
@@ -35,7 +39,8 @@ type Config struct {
 	// Repo is the URL of the repository to follow, "" to look at the checkout
 	// only, and Branch the branch of it.
 	Repo, Branch string
-	// Data is where the agent keeps its own copy of the repository.
+	// Data is where the agent keeps its own copy of the repository and the
+	// history of its syncs.
 	Data string
 	// Poll is how often the agent fetches into that copy.
 	Poll time.Duration
@@ -121,15 +126,18 @@ func (c *Config) loadRepo(lookup func(string) (string, bool)) error {
 	return nil
 }
 
-// Agent reads the state. It changes nothing: not the containers, not the
-// checkout.
+// Agent reads the state, and changes the containers and the checkout only
+// in a sync (sync.go).
 type Agent struct {
 	dir     string
 	compose compose.Client
 	docker  docker.Client
 	repo    git.Repo
 	source  *git.Source // nil when no repository is followed
+	history *history.Store
 	now     func() time.Time
+	// wrapper runs the repository's own script (R1); a test can stand in.
+	wrapper func(ctx context.Context, args ...string) error
 }
 
 // New returns an agent for the stacks in c.
@@ -151,8 +159,10 @@ func New(c Config, lookup func(string) (string, bool)) (*Agent, error) {
 		compose: compose.Client{Dir: c.Dir, Env: env, Run: run.Command},
 		docker:  docker.Client{Env: env, Run: run.Command},
 		repo:    git.Repo{Dir: c.CloneDir, Run: run.Command},
+		history: &history.Store{Dir: c.Data},
 		now:     time.Now,
 	}
+	agent.wrapper = agent.runWrapper
 	if c.Repo != "" {
 		agent.source = &git.Source{Dir: c.Data, URL: c.Repo, Branch: c.Branch, Run: run.Command}
 	}
@@ -178,6 +188,15 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 	containers, err := a.docker.Containers(ctx)
 	if err != nil {
 		return protocol.Report{}, err
+	}
+	var commit string
+	if r.Source != nil {
+		commit = r.Source.Commit
+	}
+	settings, err := a.settings(ctx, commit)
+	if err != nil {
+		// Until it is fixed no stack can be synced: any could be manual.
+		r.Settings = err.Error()
 	}
 	for _, name := range names {
 		p, err := a.compose.Project(ctx, name)
@@ -208,7 +227,36 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 		r.Stacks = append(r.Stacks, added...)
 		slices.SortStableFunc(r.Stacks, func(a, b status.Stack) int { return strings.Compare(a.Name, b.Name) })
 	}
+	for i := range r.Stacks {
+		st := &r.Stacks[i]
+		st.Manual = settings.IsManual(r.Checkout.Prefix, st.Name)
+		if !history.IsName(st.Name) {
+			// Its state shows; a sync of it is refused with the reason.
+			continue
+		}
+		if st.Last, err = a.history.Last(st.Name); err != nil && st.Err == "" {
+			st.Err = "history: " + err.Error()
+		}
+	}
 	return r, ctx.Err()
+}
+
+// one works out the state of one stack in the checkout as it is, for a sync.
+func (a *Agent) one(ctx context.Context, name string) (status.Stack, compose.Project, error) {
+	version, err := a.compose.Version(ctx)
+	if err != nil {
+		return status.Stack{}, compose.Project{}, err
+	}
+	p, err := a.compose.Project(ctx, name)
+	if err != nil {
+		return status.Stack{}, compose.Project{}, err
+	}
+	containers, err := a.docker.Containers(ctx)
+	if err != nil {
+		return status.Stack{}, compose.Project{}, err
+	}
+	st, err := a.stack(ctx, name, version, p, containers)
+	return st, p, err
 }
 
 // maxOwn is how many commits of its own a host can have and still be compared
@@ -316,9 +364,17 @@ func (a *Agent) added(ctx context.Context, r protocol.Report, have []string) ([]
 }
 
 func (a *Agent) stack(ctx context.Context, name, version string, p compose.Project, all []docker.Container) (status.Stack, error) {
+	var deployed *history.Deployed
 	var err error
+	if history.IsName(name) {
+		if deployed, err = a.history.Deployed(name); err != nil {
+			return status.Stack{}, fmt.Errorf("history: %w", err)
+		}
+	}
 	in := status.Input{Stack: name, Project: p, Dir: filepath.Join(a.dir, name), Version: version, Now: a.now(),
-		Changed: func(s compose.Service, since time.Time) ([]string, error) { return a.changed(ctx, name, s, since) }}
+		Changed: func(s compose.Service, ct docker.Container) ([]string, error) {
+			return a.changed(ctx, name, s, ct, deployed)
+		}}
 	services := map[string]bool{}
 	for _, s := range p.Services {
 		services[s.Name] = true
@@ -337,13 +393,54 @@ func (a *Agent) stack(ctx context.Context, name, version string, p compose.Proje
 	return status.Compare(in)
 }
 
-// changed lists the files Git tracks among those mounted into s that were
-// written after since, by their path in the stack. Nothing records yet what
-// the files held when the container started, so the time they were written,
-// which a pull sets only on files it changes, stands in for it. A file a pull
-// deleted is not seen.
-func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, since time.Time) ([]string, error) {
+// changed lists the files Git tracks among those mounted into s that changed
+// since ct was made, by their path in the stack. When the last sync made ct,
+// the files are compared with what it recorded of them (R31), which also
+// finds one a pull deleted. Otherwise the time a file was written, which a
+// pull sets only on the files it changes, stands in for that.
+func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, ct docker.Container, deployed *history.Deployed) ([]string, error) {
+	files, err := a.mounted(ctx, stack, s)
+	if err != nil {
+		return nil, err
+	}
 	var changed []string
+	add := func(f string) { changed = append(changed, strings.TrimPrefix(f, stack+"/")) }
+	if rec, ok := deployed.Service(s.Name); ok && rec.Has(ct.ID) {
+		for _, f := range slices.Sorted(maps.Keys(files)) {
+			if was, ok := rec.Files[f]; !ok || was != files[f].sum {
+				add(f)
+			}
+		}
+		for _, f := range slices.Sorted(maps.Keys(rec.Files)) {
+			if _, ok := files[f]; !ok {
+				add(f)
+			}
+		}
+		return changed, nil
+	}
+	for _, f := range slices.Sorted(maps.Keys(files)) {
+		if m := files[f]; m.sum == missing || m.written.After(ct.StartedAt) {
+			add(f)
+		}
+	}
+	return changed, nil
+}
+
+// missing stands for a file Git tracks that is not there: deleted by hand
+// and still in the index.
+const missing = "missing"
+
+type mountedFile struct {
+	sum     string
+	written time.Time
+}
+
+// mounted lists the files Git tracks among those mounted into s, by their
+// path in the host's directory, with a SHA-256 of what each holds now. A
+// symlink counts as the path it holds, and what it leads to counts as well
+// when Git tracks it.
+func (a *Agent) mounted(ctx context.Context, stack string, s compose.Service) (map[string]mountedFile, error) {
+	files := map[string]mountedFile{}
 	seen := map[string]bool{
 		// The host's .env and the link to it: their values are in the hash.
 		".env": true, stack + "/.env": true,
@@ -354,37 +451,51 @@ func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, si
 		if !ok {
 			continue
 		}
-		files, err := a.repo.Tracked(ctx, rel)
+		// A source can go through a directory symlink Git tracks, under which
+		// Git lists nothing; the files it leads to count.
+		if real, err := filepath.EvalSymlinks(sources[i]); err == nil {
+			if realRel, ok := a.inClone(real); ok && realRel != rel {
+				sources = append(sources, real)
+			}
+		}
+		tracked, err := a.repo.Tracked(ctx, rel)
 		if err != nil {
 			return nil, err
 		}
-		for _, f := range files {
+		for _, f := range tracked {
 			if seen[f] {
 				continue
 			}
 			seen[f] = true
 			path := filepath.Join(a.repo.Dir, f)
 			info, err := os.Lstat(path)
-			if err == nil && info.Mode()&fs.ModeSymlink != 0 {
-				// What it leads to counts as well, if Git tracks it.
-				if target, err := filepath.EvalSymlinks(path); err == nil {
-					sources = append(sources, target)
-				}
-			}
 			if errors.Is(err, fs.ErrNotExist) {
-				// Deleted by hand and still in the index.
-				changed = append(changed, strings.TrimPrefix(f, stack+"/"))
+				files[f] = mountedFile{sum: missing}
 				continue
 			}
 			if err != nil {
 				return nil, err
 			}
-			if info.ModTime().After(since) {
-				changed = append(changed, strings.TrimPrefix(f, stack+"/"))
+			var data []byte
+			if info.Mode()&fs.ModeSymlink != 0 {
+				link, err := os.Readlink(path)
+				if err != nil {
+					return nil, err
+				}
+				data = []byte("symlink:" + link)
+				if target, err := filepath.EvalSymlinks(path); err == nil {
+					sources = append(sources, target)
+				}
+			} else if info.Mode().IsRegular() {
+				if data, err = os.ReadFile(path); err != nil {
+					return nil, err
+				}
 			}
+			sum := sha256.Sum256(data)
+			files[f] = mountedFile{sum: hex.EncodeToString(sum[:]), written: info.ModTime()}
 		}
 	}
-	return changed, nil
+	return files, nil
 }
 
 // inClone returns a mount's source relative to the host's directory, when it

@@ -52,8 +52,14 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R24 | An agent fetches into its own bare copy of the repository and compares the checkout with that, so a change shows as soon as it is in Git, and the checkout stays as people left it. A stack is OutOfSync when Git has changes for it that the checkout does not: in its directory, or in what its services mount from elsewhere in the host's. A commit the copy does not have yet, because someone pulled it first, is fetched for once. A host with commits of its own is compared from the last one Git has, and the web UI says so |
 | R25 | The server reads its agents from the environment: `MIZUSAKI_AGENTS` lists names and addresses and can live in Git, and each token has a variable of its own (R16). A name is the host's in the web UI |
 | R26 | A page loads each host's part by itself, so a host that does not answer holds up no other |
-| R27 | What goes from an agent to the server, and into a log, holds no value from an `.env` file or from the configuration Compose works out. A container without a service goes by its ID, since a `container_name` can be built from such a value. Diffs are of files in Git |
+| R27 | What goes from an agent to the server, and into a log, holds no value from an `.env` file or from the configuration Compose works out. A container without a service goes by its ID, since a `container_name` can be built from such a value, and a service whose mounted files changed says how many, not which, since a mount's path can be too. Diffs are of files in Git |
 | R28 | A host whose Compose is older than 5.5 is left out until it is updated or replaced. An agent that runs on one anyway answers with that as the reason, and the web UI shows it for the host |
+| R29 | A sync of one stack: the agent takes the host's sync lock, so one sync runs at a time on a host (R9). It refuses when the stack is manual only (R32), the checkout has uncommitted changes to tracked files, is on another branch or has commits Git does not have (R24). Otherwise it fetches, fast-forwards the checkout to the branch from its own copy, runs `./stack.sh <stack> up -d` (R1), and then recreates with `--force-recreate --no-deps` the services that are still OutOfSync only because their mounted files changed. A stack that is Synced after the fast-forward is left alone. Without a repository to follow, the checkout is brought up as it is. Just before it writes the checkout, the agent checks again that it is on that branch and commit, with nothing changed and the same owner, and an ignored file such as the host's `.env` stops the fast-forward instead of being overwritten. The host's lock is a file in the agent's data directory that the commands of a sync keep open, so a sync an agent left running when it stopped still holds it. A stack whose name its history cannot go by (`NN-` and letters, digits, dots, dashes and underscores) shows, and is not synced |
+| R30 | Each sync is recorded with who asked for it, the commits before and after, when it started and ended, the result (Running, Succeeded, Unchanged or Failed), why it failed and which services were recreated, found by comparing container IDs before and after. What the commands print is not kept or sent, since it can hold values from `.env` files (R27). The last 20 syncs of each stack are kept (R22) |
+| R31 | A sync records, for each service, the IDs of its containers and a SHA-256 of each tracked file it mounts. A container whose ID is in that record is compared by the hashes, which also sees a file a pull deleted. Any other container falls back to the time its files were written (R4) |
+| R32 | `.cd/mizusaki.json` in the repository lists the stacks that stay manual only (R14) as patterns of `<host directory>/<stack>`, such as `*/00-host`. The agent reads it from the branch it follows, or from the checkout without one. Manual stacks show no sync button, and the agent refuses to sync them |
+| R33 | The agent writes the checkout as the user who owns it: it runs as that user, and a sync refuses when the checkout belongs to another, so the files a sync writes do not end up owned by someone else |
+| R34 | The web UI takes a sync as a POST that Go's cross-origin protection checks, so another site cannot make a signed-in browser start one |
 
 ### Proposed
 
@@ -139,7 +145,21 @@ It is tried on one machine first. Before the first real host, the agent needs a 
 
 ### M3. Manual sync
 
-- Sync one application from the web UI: the agent pulls, takes the lock and runs the wrapper. History is recorded on the agent.
+- Sync one application from the web UI: the agent takes the lock, brings the checkout up to Git and runs the wrapper (R29). History is recorded on the agent (R30).
+- What a sync deploys is recorded, and the status compares mounted files with it from then on (R31).
+- The settings directory starts with the list of manual-only stacks (R32).
+
+Done when:
+
+1. In `make local`, an OutOfSync application synced from the web UI comes up Synced and Healthy, and the containers of the other applications stay as they were.
+2. When only the mounted files of an application changed, a sync recreates the services that mount them and leaves the ones labelled `mizusaki.files: ignore`.
+3. A second sync while one runs is refused as running, and a sync of an application that is already Synced changes nothing.
+4. A checkout with uncommitted changes, on another branch or with commits Git does not have is refused with the reason, and is left as it was.
+5. The history of syncs survives a restart of the agent and shows on the application's page. No value from an `.env` file is in it, in a log or in an answer of the agent (R27).
+6. A sync that fails is recorded as Failed, with the reason on the page.
+7. An application listed as manual only has no sync button, and the agent refuses to sync it.
+
+Left for later: automatic sync, prune and rollback (M4).
 
 ### M4. Automatic sync
 

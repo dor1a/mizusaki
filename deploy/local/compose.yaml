@@ -15,8 +15,9 @@ x-host: &host
     retries: 30
 
 # As on a real host, the agent runs the host's own Compose plugin and sees the
-# checkout at the path people use. DOCKER_CONFIG is where setup.sh puts the
-# plugin. It runs as root because the files here are root's.
+# checkout at the path people use, and writes it in a sync. DOCKER_CONFIG is
+# where setup.sh puts the plugin. It runs as root because the files here are
+# root's, and the agent runs as the checkout's owner (R33).
 x-agent: &agent
   image: mizusaki-agent:local
   user: "0:0"
@@ -52,7 +53,7 @@ services:
       <<: *agent-env
       MIZUSAKI_AGENT_TOKEN: local-alpha-0123456789abcdef0123456789
     volumes:
-      - alpha-docker:/docker:ro
+      - alpha-docker:/docker
       - alpha-data:/data
       - git:/srv:ro
   beta-agent:
@@ -62,7 +63,7 @@ services:
       <<: *agent-env
       MIZUSAKI_AGENT_TOKEN: local-beta-0123456789abcdef0123456789
     volumes:
-      - beta-docker:/docker:ro
+      - beta-docker:/docker
       - beta-data:/data
       - git:/srv:ro
 

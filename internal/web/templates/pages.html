@@ -71,18 +71,20 @@
   {{if .OutOfSync}}<span class="chip warn">{{.OutOfSync}} OutOfSync</span>{{end}}
   {{if .Unhealthy}}<span class="chip bad">{{.Unhealthy}} not healthy</span>{{end}}
   {{if .Unknown}}<span class="chip">{{.Unknown}} Unknown</span>{{end}}
+  {{with .Report.Syncing}}<span class="chip busy">syncing {{.Stack}}</span>{{end}}
   {{with .Report}}{{template "where" .}}{{end}}
   {{end}}
 </div>
 {{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
 {{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
+{{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
 {{if .Apps}}
 <div class="table-scroll"><table class="list apps">
   <thead><tr><th class="c-name">Application</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th class="c-count">Services</th><th>Notes</th></tr></thead>
   <tbody>
   {{range .Apps}}
   <tr>
-    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg .Name}}">{{.Name}}</a></div></td>
+    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg .Name}}">{{.Name}}</a>{{if .Manual}} <span class="tag" title="Synced by hand only">by hand</span>{{end}}</div></td>
     <td>{{template "badge" .Sync}}</td>
     <td>{{if .Health}}{{template "badge" .Health}}{{end}}</td>
     <td class="muted">{{if .Services}}{{len .Services}}{{end}}</td>
@@ -104,8 +106,11 @@
 {{template "top" .}}
 <p class="crumb"><a href="/#{{.Host}}">{{.Host}}</a></p>
 <h1 class="title">{{.App}}</h1>
-<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
+<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
+<div id="sync-msg" aria-live="polite"></div>
 <div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff" hx-trigger="load" hx-swap="outerHTML"></div>
+<h2 class="section-title">Syncs</h2>
+<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/history" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"></div>
 {{template "bottom" .}}
 {{- end}}
 
@@ -115,6 +120,13 @@
   {{template "badge" .Stack.Sync}}{{if .Stack.Health}} {{template "badge" .Stack.Health}}{{end}}
   {{template "where" .Report}}
 </div>
+<div class="actions">
+  {{if .Stack.Manual}}<span class="muted small">This application is synced by hand only (.cd/mizusaki.json).</span>
+  {{else if .Report.Syncing}}<span class="chip busy">{{if eq .Report.Syncing.Stack .Stack.Name}}Syncing, asked by {{.Report.Syncing.User}}{{else}}{{.Host}} is syncing {{.Report.Syncing.Stack}}{{end}}</span>
+  {{else if not .Report.Settings}}<button type="button" class="button primary" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/sync" hx-target="#sync-msg" hx-disabled-elt="this" hx-confirm="Sync {{.Stack.Name}} on {{.Host}}? The host's checkout moves to the commit Git has, and the application's containers that differ are made again.">Sync</button>
+  {{end}}
+</div>
+{{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
 {{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
 {{with .Stack.Err}}<p class="msg bad">{{.}}</p>{{end}}
 {{if .Stack.New}}<div class="card empty">This application is in Git only. The host does not have its files yet.</div>{{end}}
@@ -163,6 +175,32 @@
 {{end}}
 {{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
 </div>
+{{- end}}
+
+{{define "app-sync" -}}
+{{if .Err}}<p class="msg bad">The sync did not start: {{.Err}}</p>
+{{else}}<p class="msg">The sync of {{.Run.Stack}} started. Its progress shows below.</p>{{end}}
+{{- end}}
+
+{{define "app-history" -}}
+{{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
+{{if .Runs}}
+<div class="table-scroll"><table class="list syncs">
+  <thead><tr><th>Started</th><th>Result</th><th>Commits</th><th>Recreated</th><th>Asked by</th><th>Took</th></tr></thead>
+  <tbody>
+  {{range .Runs}}
+  <tr>
+    <td class="muted c-when" title="{{local .Started}}">{{ago .Started}}</td>
+    <td>{{template "badge" .Result}}{{with .Err}}<div class="notes">{{.}}</div>{{end}}</td>
+    <td>{{if and .From .To (ne .From .To)}}<code>{{short .From}}</code> → <code>{{short .To}}</code>{{else if .To}}<code>{{short .To}}</code>{{end}}</td>
+    <td class="notes">{{range .Recreated}}<div>{{.}}</div>{{end}}</td>
+    <td class="muted">{{.User}}</td>
+    <td class="muted">{{took .}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else if not .Err}}<p class="muted">No syncs yet.</p>{{end}}
 {{- end}}
 
 {{define "notice" -}}

@@ -1,5 +1,7 @@
 // Command mizusaki-agent runs on each Docker host. It works out the state of
-// the host's stacks for the server, and changes nothing so far (docs/PLAN.md).
+// the host's stacks for the server, and syncs one when the server asks: it
+// brings the checkout up to Git and runs the repository's ./stack.sh
+// (docs/PLAN.md, R29). It runs as the user who owns the checkout.
 //
 //	mizusaki-agent              run the agent (configured through MIZUSAKI_AGENT_* variables)
 //	mizusaki-agent status       print whether each stack matches the checkout, and its health
