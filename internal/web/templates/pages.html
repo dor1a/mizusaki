@@ -19,11 +19,11 @@
 <aside class="sidebar">
   <a class="brand" href="/"><img src="{{asset "favicon.svg"}}" alt="" width="28" height="28"><span>mizusaki</span></a>
   <nav class="side-nav" aria-label="Pages">
-    <a href="/"{{if eq .Page "home"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>Applications</a>
+    <a href="/"{{if and (eq .Page "home") (not .Host)}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>Applications</a>
   </nav>
   <nav class="side-hosts" aria-label="Hosts">
     <h3>Hosts</h3>
-    {{range .Hosts}}<a href="/#{{.}}"{{if eq . $.Host}} aria-current="true"{{end}}><span class="hn">{{.}}</span></a>
+    {{range .Hosts}}<a href="/?host={{.}}"{{if eq . $.Host}} aria-current="true"{{end}}><span class="hn">{{.}}</span></a>
     {{end}}
   </nav>
   <div class="side-foot">
@@ -54,7 +54,7 @@
 {{define "home" -}}
 {{template "top" .}}
 <h1 class="title">Applications</h1>
-{{range .Hosts}}
+{{range .Shown}}
 <section class="group" id="{{.}}" hx-get="/hosts/{{seg .}}" hx-trigger="load, every 10s" hx-sync="this:drop">
   <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">Asking…</span></div>
 </section>
@@ -104,7 +104,7 @@
 
 {{define "app" -}}
 {{template "top" .}}
-<p class="crumb"><a href="/#{{.Host}}">{{.Host}}</a></p>
+<p class="crumb"><a href="/?host={{.Host}}">{{.Host}}</a></p>
 <h1 class="title">{{.App}}</h1>
 <div hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
 <div id="sync-msg" aria-live="polite"></div>

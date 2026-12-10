@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -126,10 +127,11 @@ type page struct {
 	User                 *auth.User
 	Initial              string
 	// Hosts are the names in the sidebar; Host and App are what the page is
-	// about.
-	Hosts     []string
-	Host, App string
-	Notice    notice
+	// about. Shown are the hosts the home page has a part for: all of them,
+	// or the one picked in the sidebar.
+	Hosts, Shown []string
+	Host, App    string
+	Notice       notice
 }
 
 func (s *Server) newPage(r *http.Request, name, title string) page {
@@ -182,8 +184,20 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) *server.Agent {
 	return nil
 }
 
+// home shows the applications of every host, or with ?host= those of one.
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
-	s.render(w, http.StatusOK, "home", s.newPage(r, "home", ""))
+	p := s.newPage(r, "home", "")
+	p.Shown = p.Hosts
+	if name := r.URL.Query().Get("host"); name != "" {
+		if !slices.Contains(p.Hosts, name) {
+			p = s.newPage(r, "notice", "Not found")
+			p.Notice = notice{Title: "Not found", Text: "There is no host of that name.", Home: true}
+			s.render(w, http.StatusNotFound, "notice", p)
+			return
+		}
+		p.Host, p.Title, p.Shown = name, name, []string{name}
+	}
+	s.render(w, http.StatusOK, "home", p)
 }
 
 // hostView is one host's part of the home page.

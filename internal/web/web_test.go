@@ -126,13 +126,15 @@ func TestPages(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"/", 200, []string{`hx-get="/hosts/up"`, `hx-get="/hosts/down"`}, nil},
+		{"/", 200, []string{`hx-get="/hosts/up"`, `hx-get="/hosts/down"`, `href="/?host=up"><span`, `href="/" aria-current="page"`}, nil},
+		{"/?host=up", 200, []string{`hx-get="/hosts/up"`, `href="/?host=up" aria-current="true"`, "<title>up · mizusaki"}, []string{`hx-get="/hosts/down"`, `href="/" aria-current`}},
+		{"/?host=nope", 404, []string{"no host of that name"}, nil},
 		{"/hosts/up", 200, []string{"4 applications", "2 OutOfSync", "2 not healthy", "1 Unknown", "2 commits ahead", "3m ago", `href="/apps/up/50-apps"`,
 			"the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",
 			"new in Git, not on the host yet", "no value for HOST"}, []string{"finished and removed", "<html"}},
 		{"/hosts/down", 200, []string{"the agent cannot be reached"}, []string{"applications", "checkout"}},
 		{"/hosts/nope", 404, []string{"no host of that name"}, nil},
-		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`}, nil},
+		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`, `<p class="crumb"><a href="/?host=up">`}, nil},
 		{"/apps/nope/50-apps", 404, nil, nil},
 		{"/apps/up/50-apps/status", 200, []string{"up for 3s", "former", "0123456789ab", "feat: &lt;b&gt;x&lt;/b&gt;", "Ann"}, []string{"<b>x"}},
 		{"/apps/up/60-new/status", 200, []string{"in Git only"}, nil},
