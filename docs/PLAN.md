@@ -60,6 +60,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R32 | `.cd/mizusaki.json` in the repository lists the stacks that stay manual only (R14) as patterns of `<host directory>/<stack>`, such as `*/00-host`. The agent reads it from the branch it follows, or from the checkout without one. Manual stacks show no sync button, and the agent refuses to sync them |
 | R33 | The agent writes the checkout as the user who owns it: it runs as that user, and a sync refuses when the checkout belongs to another, so the files a sync writes do not end up owned by someone else |
 | R34 | The web UI takes a sync as a POST that Go's cross-origin protection checks, so another site cannot make a signed-in browser start one |
+| R35 | A service's row opens what Docker says of its containers, without their logs: the state, the exit code and whether memory ran out, the restarts and when it last started, the exit codes and times of the last health checks, the image and its digest, and the recent events (die, oom, restart, health status). Logs and the output of health checks stay on the host, since they can hold values from `.env` files (R27); the page says to run `docker logs` there with the container's ID |
 
 ### Proposed
 
@@ -168,6 +169,7 @@ Left for later: automatic sync, prune and rollback (M4).
 ### M5. Notifications
 
 - Discord messages for syncs, failures and applications that drift.
+- What Docker says of a service's containers, from its row (R35).
 
 ### M6. Release candidate
 
