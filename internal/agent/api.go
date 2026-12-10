@@ -11,6 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +21,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/protocol"
+	"github.com/dor1a/mizusaki/internal/status"
 )
 
 const (
@@ -68,6 +71,13 @@ type API struct {
 	running atomic.Pointer[history.Run]
 	// syncLimit is how long a sync may take.
 	syncLimit time.Duration
+
+	// pausing is held while a pause is written and while a sync is checked
+	// and noted, so neither slips past the other.
+	pausing sync.Mutex
+	// noted is why automatic syncs did not run, as last logged.
+	autoMu sync.Mutex
+	noted  string
 }
 
 // NewAPI returns the API of a. The server has to send token.
@@ -84,13 +94,20 @@ func NewAPI(a *Agent, c Config, token string, log *slog.Logger) (*API, error) {
 	return &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit, syncLimit: syncLimit}, nil
 }
 
-// Follow fetches from Git on schedule until ctx ends.
+// Follow fetches from Git on schedule until ctx ends, and after each fetch
+// syncs the stacks the host syncs on its own (R36).
 func (s *API) Follow(ctx context.Context) {
 	if s.agent.source == nil {
 		return
 	}
 	for {
-		s.fetch(ctx)
+		// What Git has now is not known after a failed fetch: a commit that
+		// makes a stack manual only may be waiting there.
+		if s.fetch(ctx) == nil {
+			s.auto(ctx)
+		} else {
+			s.note("no automatic sync after a fetch that failed")
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -100,10 +117,10 @@ func (s *API) Follow(ctx context.Context) {
 }
 
 // fetch brings the agent's copy up to date.
-func (s *API) fetch(ctx context.Context) {
+func (s *API) fetch(ctx context.Context) error {
 	s.fetching.Lock()
 	defer s.fetching.Unlock()
-	s.fetchLocked(ctx)
+	return s.fetchLocked(ctx)
 }
 
 func (s *API) fetchLocked(ctx context.Context) error {
@@ -192,6 +209,7 @@ func (s *API) Handler() http.Handler {
 	api.HandleFunc("GET "+protocol.PathDiff, s.diff)
 	api.HandleFunc("POST "+protocol.PathSync, s.sync)
 	api.HandleFunc("GET "+protocol.PathHistory, s.history)
+	api.HandleFunc("POST "+protocol.PathPause, s.pause)
 	mux := http.NewServeMux()
 	httpd.Health(mux)
 	mux.Handle("/", s.guard(api))
@@ -227,6 +245,119 @@ func (s *API) status(w http.ResponseWriter, _ *http.Request) {
 	answer(w, http.StatusOK, r)
 }
 
+// refusal is why a sync was not started, with the HTTP status that says so.
+// busy is set when another sync holds the host.
+type refusal struct {
+	code int
+	msg  string
+	busy bool
+}
+
+func (r *refusal) Error() string { return r.msg }
+
+// start takes the locks a sync holds (R9), checks the stack against a report
+// of now (R29) and notes the sync as Running. The caller runs it with finish.
+// An automatic sync is checked again against that report as well (R36-R40):
+// a pause, a window or a sync of the same commit may have come in since it
+// was picked.
+func (s *API) start(stack, user string, auto bool) (history.Run, *os.File, error) {
+	if !s.syncing.TryLock() {
+		what := "a sync"
+		if r := s.running.Load(); r != nil {
+			what = "a sync of " + r.Stack
+		}
+		return history.Run{}, nil, &refusal{http.StatusConflict, what + " is running on this host; try again when it ends", true}
+	}
+	started := false
+	defer func() {
+		if !started {
+			s.syncing.Unlock()
+		}
+	}()
+	lock, err := s.agent.lock()
+	if errors.Is(err, errLocked) {
+		return history.Run{}, nil, &refusal{http.StatusConflict, err.Error(), true}
+	} else if err != nil {
+		s.log.Error("sync lock", "err", err)
+		return history.Run{}, nil, &refusal{http.StatusInternalServerError, "the host's sync lock cannot be taken", false}
+	}
+	defer func() {
+		if !started {
+			lock.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), statusLimit)
+	defer cancel()
+	// A pause is written under the same lock, so it lands before this check
+	// or after the sync is noted as Running.
+	s.pausing.Lock()
+	defer s.pausing.Unlock()
+	// A report of now, not of a moment ago: the checkout may have changed.
+	s.stale.Store(true)
+	r, err := s.report()
+	if err != nil {
+		return history.Run{}, nil, &refusal{http.StatusServiceUnavailable, err.Error(), false}
+	}
+	if err := s.agent.check(ctx, r, stack); err != nil {
+		code := http.StatusConflict
+		if errors.Is(err, errNoStack) {
+			code = http.StatusNotFound
+		}
+		return history.Run{}, nil, &refusal{code, err.Error(), false}
+	}
+	if auto {
+		if why := autoWhy(r); why != "" {
+			return history.Run{}, nil, &refusal{http.StatusConflict, why, false}
+		}
+		// The report was read a moment ago; a window may have begun since.
+		if settings, err := s.agent.settings(ctx, target(r)); err == nil {
+			if w, on := settings.Window(s.agent.now()); on {
+				return history.Run{}, nil, &refusal{http.StatusConflict, "no automatic sync in the sync window " + w.String(), false}
+			}
+		}
+		i := slices.IndexFunc(r.Stacks, func(st status.Stack) bool { return st.Name == stack })
+		if i < 0 || !wanted(r.Stacks[i], target(r)) {
+			return history.Run{}, nil, &refusal{http.StatusConflict, stack + " needs no automatic sync any more", false}
+		}
+	}
+	run := history.Run{ID: newID(s.agent.now()), Stack: stack, User: user, Auto: auto, From: r.Checkout.Commit,
+		Target: target(r), Started: s.agent.now().UTC(), Result: history.Running}
+	if err := s.agent.history.Put(run); err != nil {
+		s.log.Error("history", "err", err)
+		return history.Run{}, nil, &refusal{http.StatusInternalServerError, "the history of syncs cannot be written", false}
+	}
+	s.running.Store(&run)
+	s.stale.Store(true)
+	started = true
+	s.log.Info("sync started", "stack", stack, "user", user)
+	return run, lock, nil
+}
+
+// finish runs a sync that start let through, notes how it went and lets the
+// next one start.
+func (s *API) finish(run history.Run, lock *os.File, fetch func(context.Context) error) history.Run {
+	defer s.syncing.Unlock()
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), s.syncLimit)
+	defer cancel()
+	s.agent.deploy(withLock(ctx, lock), &run, fetch)
+	if err := s.agent.history.Put(run); err != nil {
+		s.log.Error("history", "err", err)
+	}
+	s.running.Store(nil)
+	s.stale.Store(true)
+	s.log.Info("sync ended", "stack", run.Stack, "user", run.User, "result", run.Result, "err", run.Err, "recreated", run.Recreated)
+	return run
+}
+
+// target is the commit a sync started from the report r is for.
+func target(r protocol.Report) string {
+	if r.Source != nil && r.Source.Commit != "" {
+		return r.Source.Commit
+	}
+	return r.Checkout.Commit
+}
+
 // sync starts a sync of one stack (R29) and answers before it ends.
 func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 	stack := req.PathValue("stack")
@@ -240,75 +371,17 @@ func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 		fail(w, http.StatusBadRequest, "a sync needs the name of who asks for it")
 		return
 	}
-	if !s.syncing.TryLock() {
-		what := "a sync"
-		if r := s.running.Load(); r != nil {
-			what = "a sync of " + r.Stack
-		}
-		fail(w, http.StatusConflict, what+" is running on this host; try again when it ends")
-		return
-	}
-	started := false
-	defer func() {
-		if !started {
-			s.syncing.Unlock()
-		}
-	}()
-	lock, err := s.agent.lock()
-	if errors.Is(err, errLocked) {
-		fail(w, http.StatusConflict, err.Error())
-		return
-	} else if err != nil {
-		s.log.Error("sync lock", "err", err)
-		fail(w, http.StatusInternalServerError, "the host's sync lock cannot be taken")
-		return
-	}
-	defer func() {
-		if !started {
-			lock.Close()
-		}
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), statusLimit)
-	defer cancel()
-	// A report of now, not of a moment ago: the checkout may have changed.
-	s.stale.Store(true)
-	r, err := s.report()
+	run, lock, err := s.start(stack, body.User, false)
 	if err != nil {
-		fail(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-	if err := s.agent.check(ctx, r, stack); err != nil {
-		code := http.StatusConflict
-		if errors.Is(err, errNoStack) {
-			code = http.StatusNotFound
+		var r *refusal
+		if errors.As(err, &r) {
+			fail(w, r.code, r.msg)
+		} else {
+			fail(w, http.StatusInternalServerError, err.Error())
 		}
-		fail(w, code, err.Error())
 		return
 	}
-	run := history.Run{ID: newID(s.agent.now()), Stack: stack, User: body.User, From: r.Checkout.Commit,
-		Started: s.agent.now().UTC(), Result: history.Running}
-	if err := s.agent.history.Put(run); err != nil {
-		s.log.Error("history", "err", err)
-		fail(w, http.StatusInternalServerError, "the history of syncs cannot be written")
-		return
-	}
-	s.running.Store(&run)
-	s.stale.Store(true)
-	started = true
-	s.log.Info("sync started", "stack", stack, "user", body.User)
-	go func(run history.Run) {
-		defer s.syncing.Unlock()
-		defer lock.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), s.syncLimit)
-		defer cancel()
-		s.agent.deploy(withLock(ctx, lock), &run, s.fetchNow)
-		if err := s.agent.history.Put(run); err != nil {
-			s.log.Error("history", "err", err)
-		}
-		s.running.Store(nil)
-		s.stale.Store(true)
-		s.log.Info("sync ended", "stack", run.Stack, "result", run.Result, "err", run.Err, "recreated", run.Recreated)
-	}(run)
+	go s.finish(run, lock, s.fetchNow)
 	answer(w, http.StatusAccepted, run)
 }
 

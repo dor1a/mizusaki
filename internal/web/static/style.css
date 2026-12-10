@@ -214,6 +214,7 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
 .badge.busy { background: var(--accent-weak); color: var(--accent); }
 .badge.bad { background: var(--error-weak); color: var(--error); }
 .tag { display: inline-block; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; }
+.tag.warn { border-color: transparent; background: color-mix(in srgb, var(--warn) 18%, transparent); color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
 
 .diff { margin: 14px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
 .diff-head { padding: 8px 14px; background: var(--panel-2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

@@ -25,12 +25,14 @@ func report() protocol.Report {
 		Dir: "/docker/compose", Compose: "5.7.1",
 		Checkout: git.Checkout{Commit: "aaaaaaaaaa", Branch: "main"},
 		Source:   &protocol.Source{Branch: "main", Commit: "bbbbbbbbbb", Behind: 2, Fetched: git.Fetched{Tried: now, At: now.Add(-3 * time.Minute)}},
+		Window:   "00:50-01:30 Asia/Seoul",
 		Stacks: []status.Stack{
 			{Name: "10-edge", Sync: status.Synced, Health: status.Healthy, Manual: true, Services: []status.Service{
 				{Name: "proxy", Sync: status.Synced, Health: status.Healthy},
 				{Name: "init", Sync: status.Synced, Health: status.Completed, Why: []string{"finished and removed"}},
 			}},
 			{Name: "50-apps", Sync: status.OutOfSync, Health: status.Degraded,
+				Auto: true, Prune: true,
 				Services: []status.Service{
 					{Name: "a", Sync: status.OutOfSync, Health: status.Healthy, Why: []string{"configuration differs"}},
 					{Name: "b", Sync: status.Synced, Health: status.Degraded, Why: []string{"its health check fails"}},
@@ -39,7 +41,8 @@ func report() protocol.Report {
 				Orphans: []status.Orphan{{ID: "0123456789ab", Service: "former"}},
 				Last:    &history.Run{ID: "r2", Stack: "50-apps", Result: history.Failed, Err: "`docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1"},
 				Pending: &git.Pending{Files: []string{"h/50-apps/x"}, Commits: []git.Commit{{ID: "cccccccccc", Author: "Ann", Time: now, Subject: "feat: <b>x</b>"}}}},
-			{Name: "60-new", Sync: status.OutOfSync, Health: status.Missing, New: true, Pending: &git.Pending{Files: []string{"h/60-new/docker-compose.yml"}}},
+			{Name: "60-new", Sync: status.OutOfSync, Health: status.Missing, New: true, Pending: &git.Pending{Files: []string{"h/60-new/docker-compose.yml"}},
+				Auto: true, Paused: &history.Pause{User: "Ann", At: now.Add(-time.Hour)}},
 			{Name: "70-odd", Sync: status.Unknown, Err: "no value for HOST"},
 		},
 	}
@@ -62,12 +65,16 @@ old mode 100644
 new mode 100755
 `
 
-// asked holds the sync requests the fake agent got.
-var asked []protocol.SyncRequest
+// asked holds the sync requests the fake agent got, and paused the pause
+// requests.
+var (
+	asked  []protocol.SyncRequest
+	paused []protocol.PauseRequest
+)
 
 // pages serves a host that answers, up, and one that does not, down.
 func pages(t *testing.T, a *auth.Auth) http.Handler {
-	asked = nil
+	asked, paused = nil, nil
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(protocol.VersionHeader, protocol.Version)
 		switch r.Method + " " + r.URL.Path {
@@ -81,6 +88,15 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 			asked = append(asked, req)
 			w.WriteHeader(http.StatusAccepted)
 			json.NewEncoder(w).Encode(history.Run{ID: "r3", Stack: "50-apps", User: req.User, Started: now, Result: history.Running})
+		case "POST /api/v1/stacks/50-apps/pause":
+			var req protocol.PauseRequest
+			json.NewDecoder(r.Body).Decode(&req)
+			paused = append(paused, req)
+			var p *history.Pause
+			if req.Paused {
+				p = &history.Pause{User: req.User, At: now}
+			}
+			json.NewEncoder(w).Encode(p)
 		case "POST /api/v1/stacks/60-new/sync":
 			w.WriteHeader(http.StatusConflict)
 			json.NewEncoder(w).Encode(protocol.Error{Error: "a sync of 50-apps is running on this host"})
@@ -224,11 +240,55 @@ func TestSourceIssue(t *testing.T) {
 }
 
 func post(h http.Handler, path, site string) *httptest.ResponseRecorder {
+	return postForm(h, path, site, "")
+}
+
+func postForm(h http.Handler, path, site, form string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("POST", path, nil)
+	r := httptest.NewRequest("POST", path, strings.NewReader(form))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.Header.Set("Sec-Fetch-Site", site)
 	h.ServeHTTP(w, r)
 	return w
+}
+
+func TestPause(t *testing.T) {
+	h := pages(t, nil)
+	body := func(w *httptest.ResponseRecorder) string { return w.Body.String() }
+	host := body(get(h, "/hosts/up"))
+	for _, want := range []string{"sync window 00:50-01:30 Asia/Seoul", ">auto<", ">prune<", ">paused<", "Automatic sync paused by Ann"} {
+		if !strings.Contains(host, want) {
+			t.Errorf("host page has no %q: %s", want, host)
+		}
+	}
+	st := body(get(h, "/apps/up/50-apps/status"))
+	if !strings.Contains(st, "Pause automatic sync") || !strings.Contains(st, "except in the sync window 00:50-01:30 Asia/Seoul") {
+		t.Errorf("an auto application: %s", st)
+	}
+	if st := body(get(h, "/apps/up/60-new/status")); !strings.Contains(st, "Start automatic sync") || !strings.Contains(st, "Automatic sync paused by Ann") {
+		t.Errorf("a paused application: %s", st)
+	}
+	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, "automatic sync") {
+		t.Errorf("a manual application offers automatic sync: %s", st)
+	}
+
+	w := postForm(h, "/apps/up/50-apps/pause", "same-origin", "paused=1")
+	if w.Code != 200 || !strings.Contains(body(w), "The automatic sync of 50-apps is paused.") || w.Header().Get("HX-Trigger") != "synced" {
+		t.Errorf("pause: %d %s", w.Code, body(w))
+	}
+	w = postForm(h, "/apps/up/50-apps/pause", "same-origin", "paused=0")
+	if !strings.Contains(body(w), "The automatic sync of 50-apps started again.") {
+		t.Errorf("start again: %s", body(w))
+	}
+	if len(paused) != 2 || !paused[0].Paused || paused[1].Paused || paused[0].User != "anonymous" {
+		t.Errorf("the agent was asked %+v", paused)
+	}
+	if w := postForm(h, "/apps/up/50-apps/pause", "cross-site", "paused=1"); w.Code != http.StatusForbidden || len(paused) != 2 {
+		t.Errorf("a POST from another site: %d, asked %d times", w.Code, len(paused))
+	}
+	if w := postForm(h, "/apps/up/60-new/pause", "same-origin", "paused=0"); !strings.Contains(body(w), "The automatic sync did not start again") {
+		t.Errorf("refused: %s", body(w))
+	}
 }
 
 func TestSync(t *testing.T) {

@@ -1,3 +1,5 @@
 {
-  "manual": ["alpha/10-edge"]
+  "manual": ["alpha/10-edge"],
+  "auto": ["beta/*"],
+  "prune": ["beta/50-apps"]
 }

@@ -76,6 +76,13 @@ func (a *Agent) Sync(ctx context.Context, stack, user string) (history.Run, erro
 	return r, a.call(ctx, http.MethodPost, stackPath(protocol.PathSync, stack), protocol.SyncRequest{User: user}, &r)
 }
 
+// Pause asks the agent to pause the automatic sync of a stack for user, or to
+// start it again. It answers with the pause, nil once started again.
+func (a *Agent) Pause(ctx context.Context, stack, user string, paused bool) (*history.Pause, error) {
+	var p *history.Pause
+	return p, a.call(ctx, http.MethodPost, stackPath(protocol.PathPause, stack), protocol.PauseRequest{Paused: paused, User: user}, &p)
+}
+
 // History asks for the syncs of a stack, the newest first.
 func (a *Agent) History(ctx context.Context, stack string) ([]history.Run, error) {
 	var runs []history.Run

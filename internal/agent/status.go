@@ -217,6 +217,12 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 		// Until it is fixed no stack can be synced: any could be manual.
 		r.Settings = err.Error()
 	}
+	if w, on := settings.Window(r.Time); on {
+		r.Window = w.String()
+	}
+	if err := a.checkEnv(ctx, commit, r.Checkout.Prefix, ""); err != nil {
+		r.Env = err.Error()
+	}
 	for _, name := range names {
 		p, err := a.compose.Project(ctx, name)
 		var st status.Stack
@@ -249,11 +255,16 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 	for i := range r.Stacks {
 		st := &r.Stacks[i]
 		st.Manual = settings.IsManual(r.Checkout.Prefix, st.Name)
+		st.Auto = settings.IsAuto(r.Checkout.Prefix, st.Name)
+		st.Prune = settings.IsPrune(r.Checkout.Prefix, st.Name)
 		if !history.IsName(st.Name) {
 			// Its state shows; a sync of it is refused with the reason.
 			continue
 		}
 		if st.Last, err = a.history.Last(st.Name); err != nil && st.Err == "" {
+			st.Err = "history: " + err.Error()
+		}
+		if st.Paused, err = a.history.Paused(st.Name); err != nil && st.Err == "" {
 			st.Err = "history: " + err.Error()
 		}
 	}

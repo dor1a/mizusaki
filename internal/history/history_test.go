@@ -96,3 +96,35 @@ func TestStoreNames(t *testing.T) {
 		t.Error("a broken file went unnoticed")
 	}
 }
+
+func TestPaused(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	if p, err := s.Paused("50-apps"); err != nil || p != nil {
+		t.Fatalf("a new stack: %v, %v", p, err)
+	}
+	at := time.Date(2026, 12, 10, 1, 2, 3, 0, time.UTC)
+	if err := s.SetPaused("50-apps", &Pause{User: "dor1", At: at}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Put(Run{ID: "1", Stack: "50-apps", Result: Succeeded}); err != nil {
+		t.Fatal(err)
+	}
+	// A store opened again, as after a restart, has it.
+	again := &Store{Dir: s.Dir}
+	p, err := again.Paused("50-apps")
+	if err != nil || p == nil || p.User != "dor1" || !p.At.Equal(at) {
+		t.Fatalf("after a restart: %+v, %v", p, err)
+	}
+	if err := again.SetPaused("50-apps", nil); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Paused("50-apps"); err != nil || p != nil {
+		t.Errorf("started again: %+v, %v", p, err)
+	}
+	if runs, _ := s.Runs("50-apps"); len(runs) != 1 {
+		t.Errorf("the runs went: %v", runs)
+	}
+	if err := s.SetPaused("../x", &Pause{}); err == nil {
+		t.Error("a name outside the rule was taken")
+	}
+}

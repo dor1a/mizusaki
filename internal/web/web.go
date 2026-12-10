@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
 	app.HandleFunc("GET /apps/{host}/{app}/history", s.appHistory)
 	app.HandleFunc("POST /apps/{host}/{app}/sync", s.appSync)
+	app.HandleFunc("POST /apps/{host}/{app}/pause", s.appPause)
 	// A POST from another site, which a signed-in browser would send with
 	// its cookie, is refused (R34).
 	guarded := http.NewCrossOriginProtection().Handler(app)
@@ -273,6 +274,8 @@ func notes(st status.Stack, services bool) []string {
 	}
 	if l := st.Last; l != nil && l.Result == history.Failed {
 		list = append(list, "the last sync failed: "+l.Err)
+	} else if l != nil && l.Unsettled {
+		list = append(list, "the last sync left it not as Git has it")
 	}
 	if p := st.Pending; p != nil {
 		what := many(len(p.Files), "file") + " changed in Git, not on the host yet"
@@ -435,6 +438,34 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("HX-Trigger", "synced")
 	s.render(w, http.StatusOK, "app-sync", v)
+}
+
+// pauseView is the answer to a pause or to starting again.
+type pauseView struct {
+	App    string
+	Paused bool
+	Err    string
+}
+
+// appPause asks the host's agent to pause the automatic sync of the
+// application (R40), or to start it again with paused=0.
+func (s *Server) appPause(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	user := "anonymous"
+	if u := auth.UserFrom(r.Context()); u != nil {
+		user = u.Name
+	}
+	v := pauseView{App: r.PathValue("app"), Paused: r.FormValue("paused") != "0"}
+	if _, err := a.Pause(r.Context(), v.App, user, v.Paused); err != nil {
+		v.Err = err.Error()
+	} else {
+		s.cfg.Log.Info("automatic sync", "host", a.Name, "app", v.App, "paused", v.Paused, "user", user)
+	}
+	w.Header().Set("HX-Trigger", "synced")
+	s.render(w, http.StatusOK, "app-pause", v)
 }
 
 // notice is a page with one message.

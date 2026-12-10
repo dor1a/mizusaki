@@ -14,7 +14,7 @@ import (
 // Version goes up when a message changes so that the other side would
 // misread it. Each side sends its own in VersionHeader and refuses another.
 const (
-	Version       = "2"
+	Version       = "3"
 	VersionHeader = "Mizusaki-Protocol"
 )
 
@@ -25,11 +25,20 @@ const (
 	PathDiff    = "/api/v1/stacks/{stack}/diff"
 	PathSync    = "/api/v1/stacks/{stack}/sync"
 	PathHistory = "/api/v1/stacks/{stack}/history"
+	PathPause   = "/api/v1/stacks/{stack}/pause"
 )
 
 // SyncRequest asks an agent to sync one stack. It answers 202 with the
 // history.Run it started, or 409 with why it did not.
 type SyncRequest struct {
+	// User is who asks, as the server names them.
+	User string `json:"user"`
+}
+
+// PauseRequest pauses the automatic sync of a stack (R40), or starts it
+// again. The agent answers with the stack's history.Pause, null once started.
+type PauseRequest struct {
+	Paused bool `json:"paused"`
 	// User is who asks, as the server names them.
 	User string `json:"user"`
 }
@@ -48,6 +57,11 @@ type Report struct {
 	// Settings is why the settings in the repository cannot be read. No
 	// stack can be synced until they can.
 	Settings string `json:"settings,omitempty"`
+	// Env is why no stack can be synced while the env file lacks keys its
+	// example lists (R41). It names the keys, never a value.
+	Env string `json:"env,omitempty"`
+	// Window is the sync window on now (R38), "" when none is.
+	Window string `json:"window,omitempty"`
 	// Syncing is the sync that runs on the host now, nil when none does.
 	Syncing *history.Run `json:"syncing,omitempty"`
 }

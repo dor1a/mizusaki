@@ -82,6 +82,12 @@ type Stack struct {
 	New bool `json:"new,omitempty"`
 	// Manual is set for a stack that is synced by hand only (R32).
 	Manual bool `json:"manual,omitempty"`
+	// Auto is set for a stack the host syncs on its own (R36), and Prune for
+	// one whose syncs remove the containers of services gone from Git (R39).
+	Auto  bool `json:"auto,omitempty"`
+	Prune bool `json:"prune,omitempty"`
+	// Paused is the pause of its automatic sync (R40), nil when there is none.
+	Paused *history.Pause `json:"paused,omitempty"`
 	// Last is its newest sync, nil when it was never synced.
 	Last *history.Run `json:"last,omitempty"`
 	// Err is why the status is Unknown.

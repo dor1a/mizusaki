@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 and M1 are built, and M2 runs on one machine (`make local`): the web UI shows the state of every host's stacks, and nothing is changed yet. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 to M3 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and syncs one by hand. M4, automatic sync, is next. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -36,7 +36,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R8 | The server keeps no state of its own. Applications, projects, options and sync windows live in Git; the deploy history and paused applications live with the agents; status is worked out on each request. A second server can run next to the first |
 | R9 | Agents lock their stacks, so two syncs of the same stack never run at once. A sync of the commit already deployed does nothing |
 | R10 | Hosts pull with a read-only deploy key and never push |
-| R11 | Rollback is a revert commit by default. A rollback from the web UI also turns automatic sync off for that application, so the next sync does not undo it |
+| R11 | Rollback is a revert commit in Git, which the agent deploys like any other. Pausing an application's automatic sync from the web UI (R40) keeps a sync from undoing what a person does by hand meanwhile |
 | R12 | Setting up goes in this order: agent, repository, project, application set, application. The first two carry secrets and live in the server's configuration and the hosts' files. The other three live in Git |
 | R13 | Web UI in Go with HTMX, notifications to Discord. Written in Go |
 | R14 | Some stacks stay manual only: the host basics (VPN, the agents themselves) and the Docker socket proxy mizusaki goes through. A change to identity provider blueprints alone does not recreate the provider, which applies blueprints from the files itself (marked with a label) |
@@ -44,7 +44,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R16 | A host's `.env` holds secrets only (tokens, passwords, API keys). Every value that is not secret, per-host ones such as channel and section IDs included, lives in Git in that host's `.env.<app>` files. Moving the current non-secret values out of the host files is work in the Compose repository, outside mizusaki |
 | R17 | Image tags stay in Git and hikifune keeps updating the images, as it does now. hikifune recreates a container with its labels copied and only the image changed, so the configuration hash mizusaki compares does not move. Pinning digests in Git, with hikifune committing each new one, can come later |
 | R18 | Agents poll the repository, every 3 minutes by default, and a setting changes the interval. Polling needs nothing exposed. A webhook can come later. They fetch into a copy of their own (R24) |
-| R19 | Nothing pushes to the repository on its own. A rollback from the web UI deploys an earlier commit from the agent's history and turns automatic sync off for that application (R11), as Argo CD does. A person makes the revert commit that brings Git in line. The server and the hosts keep read-only access (R10) |
+| R19 | Nothing pushes to the repository on its own. A person makes the revert commit that rolls back (R11). Deploying an earlier commit from the web UI, as Argo CD does, comes after M6: the stacks of a host share one checkout, so moving one stack back would leave the checkout changed and hold up the syncs of the others. The server and the hosts keep read-only access (R10) |
 | R20 | The server dials each agent, as hikifune does (its R26). Each agent has its own token and listens on a tailnet or LAN address, and both sides check the protocol version when they connect. The tailnet provides the encryption |
 | R21 | Web UI sign-in works as in hikifune (its R33): OpenID Connect with PKCE inside the app, and `MIZUSAKI_AUTH` is required, `oidc` or `none`. The first server signs people in through the identity provider. A second server is reached over the tailnet only and runs with `none`, since sign-in through the provider would depend on the host the provider runs on |
 | R22 | An agent keeps its deploy history as JSON files in its data directory, the last N deploys of each stack, the way hikifune's server keeps its state (its R27) |
@@ -60,13 +60,18 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R32 | `.cd/mizusaki.json` in the repository lists the stacks that stay manual only (R14) as patterns of `<host directory>/<stack>`, such as `*/00-host`. The agent reads it from the branch it follows, or from the checkout without one. Manual stacks show no sync button, and the agent refuses to sync them |
 | R33 | The agent writes the checkout as the user who owns it: it runs as that user, and a sync refuses when the checkout belongs to another, so the files a sync writes do not end up owned by someone else |
 | R34 | The web UI takes a sync as a POST that Go's cross-origin protection checks, so another site cannot make a signed-in browser start one |
-| R35 | A service's row opens what Docker says of its containers, without their logs: the state, the exit code and whether memory ran out, the restarts and when it last started, the exit codes and times of the last health checks, the image and its digest, and the recent events (die, oom, restart, health status). Logs and the output of health checks stay on the host, since they can hold values from `.env` files (R27); the page says to run `docker logs` there with the container's ID |
+| R35 | A service's row, on a host's page and on the application's, opens what it is wired to and what Docker says of its containers. Wiring, as written in Git with its variables left as `${...}`: the env files it takes values from (the host's env file and its own `env_file` entries) and the names of the variables it uses, the files it mounts with whether Git tracks them and whether they changed since it started, its ports and its networks. Docker: the state, the exit code and whether memory ran out, the restarts and when it last started, the exit codes and times of the last health checks, the image and its digest, and the recent events (die, oom, restart, health status). No value of a variable, no log and no output of a health check leaves the host, since they can hold values from `.env` files (R27); the page says to run `docker logs` there with the container's ID |
+| R36 | `.cd/mizusaki.json` lists the stacks a host syncs on its own (`auto`), as patterns like the manual ones (R32), from the branch the agent follows; none by default. After each fetch (R18) the agent syncs the `auto` stacks that are OutOfSync, in the order of their tier numbers (R3) and one at a time, the same way as a manual sync (R29). Its own syncs are recorded as asked by `mizusaki`. Manual-only stacks are never synced on their own |
+| R37 | Self-heal: an `auto` stack that is OutOfSync while Git has nothing new for it, such as a container removed or changed by hand, is synced at the next fetch as well. A sync that failed, or that left the stack still not as Git has it, is not started again on its own for the same commit; a new commit or a manual sync starts it again |
+| R38 | Sync windows: `windows` in `.cd/mizusaki.json` lists times of day, with their time zone, in which no automatic sync starts, such as hikifune's run (P4). A manual sync still can, and the web UI shows that a window is on |
+| R39 | Prune: a sync of a stack that matches `prune` in `.cd/mizusaki.json` passes `--remove-orphans`, so the containers of services removed from Git go. No stack is pruned unless listed (R6). A stack removed from Git is not taken down |
+| R40 | The automatic sync of an application can be paused from the web UI and started again. The agent keeps the pause in its data directory (R8), so it outlasts a restart, and the web UI shows it |
+| R41 | Secrets stay in the env file of each host (R16), outside Git. A sync is refused when the env file lacks a key that the example beside it (`.env.example` for `.env`) lists, and the refusal names the keys, never a value. Encrypting them in Git (sops and an age key per host) can come later, with rollback designed together |
 
 ### Proposed
 
 | ID | Proposal | Why |
 | -- | -- | -- |
-| P2 | Secrets stay in each host's `.env` file, outside Git (R16), and an agent refuses to sync a stack whose `.env` lacks a key the host's `.env.example` lists. Where secrets live later (encrypted in Git with sops and an age key per host, or fetched from a secret store the way External Secrets Operator does) is decided before M4, with rollback | Nothing has to change on the hosts to start. A rollback by revert commit would also roll back secrets kept in Git, so the two have to be designed together |
 | P3 | Only Compose stacks. DNS and tunnel routes, and identity provider configuration, stay where they are managed now | Each has its own tool and source of truth |
 | P4 | A sync window around hikifune's update run (for example 00:50 to 01:30) | mizusaki should not sync a stack while hikifune recreates its containers |
 
@@ -164,7 +169,20 @@ Left for later: automatic sync, prune and rollback (M4).
 
 ### M4. Automatic sync
 
-- Polling (R18), automatic sync, self-heal, prune, sync windows (P4), rollback (R11, R19).
+- The agent syncs the `auto` stacks after each fetch (R36), heals them (R37), keeps out of the sync windows (R38) and prunes where asked (R39).
+- Automatic sync is paused and started again per application from the web UI (R40).
+- A sync checks the env file against its example (R41).
+
+Done when:
+
+1. In `make local`, a commit to an `auto` application is deployed within one poll without anyone pressing Sync, and an application that is not `auto` only shows OutOfSync.
+2. When several stacks change, they are synced one at a time in the order of their tiers. A failed sync is recorded and not started again on its own for the same commit.
+3. A container removed by hand from an `auto` application comes back within one poll.
+4. Within a sync window no automatic sync starts, and it starts once the window ends. A manual sync works within one.
+5. With prune on, the container of a service removed from Git goes; with prune off it stays and shows as a container of no service.
+6. An application paused from the web UI stays paused after the agent restarts, and is synced again once started.
+7. A host whose env file lacks a key of its example is refused with the name of the key, and no value shows anywhere.
+8. A manual-only application is never synced on its own.
 
 ### M5. Notifications
 
@@ -180,7 +198,7 @@ Left for later: automatic sync, prune and rollback (M4).
 | # | Question | Notes |
 | -- | -- | -- |
 | 1 | Images in Git | Decided: tags only (R17) |
-| 2 | Where secrets live after M3 | Decided to settle before M4, together with rollback (P2). sops and age, or a secret store. Rollback must not undo a secret change |
+| 2 | Where secrets live after M3 | Decided: in the env file of each host, checked against its example before a sync (R41). Encrypting them in Git can come later, with rollback designed together |
 | 3 | Polling interval | Decided: 3 minutes by default (R18) |
 | 4 | Who pushes a rollback's revert commit | Decided: nothing pushes on its own, and a person makes the revert commit (R19) |
 | 5 | How the server and the agents talk | Decided: the server dials each agent with a token per agent (R20) |

@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
+	_ "time/tzdata" // a host without zoneinfo still reads the windows' zones
 )
 
 // SettingsFile is mizusaki's settings in the repository (R2), by its path
@@ -22,6 +25,68 @@ type Settings struct {
 	// Manual are patterns of <host directory>/<stack> for the stacks that are
 	// synced by hand only (R32), matched as path.Match does.
 	Manual []string `json:"manual"`
+	// Auto are the stacks the host syncs on its own after each fetch (R36).
+	Auto []string `json:"auto"`
+	// Prune are the stacks whose syncs remove the containers of services no
+	// longer in Git (R39).
+	Prune []string `json:"prune"`
+	// Windows are times of day in which no automatic sync starts (R38).
+	Windows []Window `json:"windows"`
+}
+
+// Window is a time of day, from From up to To in the time zone Zone, in
+// which no automatic sync starts. To before From runs over midnight.
+type Window struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Zone string `json:"zone"`
+
+	from, to time.Duration
+	loc      *time.Location
+}
+
+func (w *Window) parse() error {
+	var err error
+	if w.from, err = clock(w.From); err != nil {
+		return err
+	}
+	if w.to, err = clock(w.To); err != nil {
+		return err
+	}
+	if w.from == w.to {
+		return fmt.Errorf("a window from %s to %s is empty", w.From, w.To)
+	}
+	if w.Zone == "" {
+		return fmt.Errorf("the window from %s to %s has no zone, such as Asia/Seoul or UTC", w.From, w.To)
+	}
+	if w.loc, err = time.LoadLocation(w.Zone); err != nil {
+		return fmt.Errorf("the window from %s to %s: %w", w.From, w.To, err)
+	}
+	return nil
+}
+
+// clock reads HH:MM as the time since midnight.
+func clock(v string) (time.Duration, error) {
+	t, err := time.Parse("15:04", v)
+	if err != nil || len(v) != len("15:04") {
+		return 0, fmt.Errorf("%q is not a time of day as HH:MM", v)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
+}
+
+// on reports whether the window is on at now.
+func (w Window) on(now time.Time) bool {
+	t := now.In(w.loc)
+	d := time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute + time.Duration(t.Second())*time.Second
+	if w.from < w.to {
+		return w.from <= d && d < w.to
+	}
+	return d >= w.from || d < w.to
+}
+
+// String is the window as the web UI shows it.
+func (w Window) String() string {
+	return fmt.Sprintf("%s-%s %s", w.From, w.To, w.Zone)
 }
 
 func parseSettings(data []byte) (Settings, error) {
@@ -31,12 +96,19 @@ func parseSettings(data []byte) (Settings, error) {
 	if err := dec.Decode(&s); err != nil {
 		return Settings{}, fmt.Errorf("%s: %w", SettingsFile, err)
 	}
-	if dec.More() {
-		return Settings{}, fmt.Errorf("%s: more than one JSON value", SettingsFile)
+	if _, err := dec.Token(); err != io.EOF {
+		return Settings{}, fmt.Errorf("%s: something follows the JSON object", SettingsFile)
 	}
-	for _, p := range s.Manual {
-		if _, err := path.Match(p, ""); err != nil || p == "" || strings.Count(p, "/") > 1 {
-			return Settings{}, fmt.Errorf("%s: %q is not a pattern of <host directory>/<stack>", SettingsFile, p)
+	for key, list := range map[string][]string{"manual": s.Manual, "auto": s.Auto, "prune": s.Prune} {
+		for _, p := range list {
+			if _, err := path.Match(p, ""); err != nil || p == "" || strings.Count(p, "/") > 1 {
+				return Settings{}, fmt.Errorf("%s: %s: %q is not a pattern of <host directory>/<stack>", SettingsFile, key, p)
+			}
+		}
+	}
+	for i := range s.Windows {
+		if err := s.Windows[i].parse(); err != nil {
+			return Settings{}, fmt.Errorf("%s: windows: %w", SettingsFile, err)
 		}
 	}
 	return s, nil
@@ -45,8 +117,34 @@ func parseSettings(data []byte) (Settings, error) {
 // IsManual reports whether the stack in the host's directory at prefix (as
 // git.Checkout has it) is synced by hand only.
 func (s Settings) IsManual(prefix, stack string) bool {
+	return matches(s.Manual, prefix, stack)
+}
+
+// IsAuto reports whether the host syncs the stack on its own. A manual-only
+// stack never is, whatever auto says (R36).
+func (s Settings) IsAuto(prefix, stack string) bool {
+	return matches(s.Auto, prefix, stack) && !s.IsManual(prefix, stack)
+}
+
+// IsPrune reports whether a sync of the stack removes the containers of
+// services no longer in Git.
+func (s Settings) IsPrune(prefix, stack string) bool {
+	return matches(s.Prune, prefix, stack)
+}
+
+// Window is the sync window on at now, if any.
+func (s Settings) Window(now time.Time) (Window, bool) {
+	for _, w := range s.Windows {
+		if w.on(now) {
+			return w, true
+		}
+	}
+	return Window{}, false
+}
+
+func matches(patterns []string, prefix, stack string) bool {
 	key := path.Join(strings.TrimSuffix(prefix, "/"), stack)
-	for _, p := range s.Manual {
+	for _, p := range patterns {
 		if ok, _ := path.Match(p, key); ok {
 			return true
 		}

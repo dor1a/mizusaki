@@ -71,20 +71,22 @@
   {{if .OutOfSync}}<span class="chip warn">{{.OutOfSync}} OutOfSync</span>{{end}}
   {{if .Unhealthy}}<span class="chip bad">{{.Unhealthy}} not healthy</span>{{end}}
   {{if .Unknown}}<span class="chip">{{.Unknown}} Unknown</span>{{end}}
-  {{with .Report.Syncing}}<span class="chip busy">syncing {{.Stack}}</span>{{end}}
+  {{with .Report.Syncing}}<span class="chip busy">syncing {{.Stack}}{{if .Auto}} on its own{{end}}</span>{{end}}
+  {{with .Report.Window}}<span class="chip" title="No automatic sync starts in this window">sync window {{.}}</span>{{end}}
   {{with .Report}}{{template "where" .}}{{end}}
   {{end}}
 </div>
 {{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
 {{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
 {{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
+{{with .Report.Env}}<p class="msg bad">No application here can be synced: {{.}}</p>{{end}}
 {{if .Apps}}
 <div class="table-scroll"><table class="list apps">
   <thead><tr><th class="c-name">Application</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th class="c-count">Services</th><th>Notes</th></tr></thead>
   <tbody>
   {{range .Apps}}
   <tr>
-    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg .Name}}">{{.Name}}</a>{{if .Manual}} <span class="tag" title="Synced by hand only">by hand</span>{{end}}</div></td>
+    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg .Name}}">{{.Name}}</a>{{template "tags" .Stack}}</div></td>
     <td>{{template "badge" .Sync}}</td>
     <td>{{if .Health}}{{template "badge" .Health}}{{end}}</td>
     <td class="muted">{{if .Services}}{{len .Services}}{{end}}</td>
@@ -105,6 +107,13 @@
 {{end}}
 {{- end}}
 
+{{define "tags" -}}
+{{if .Manual}} <span class="tag" title="Synced by hand only">by hand</span>
+{{- else if .Paused}} <span class="tag warn" title="Automatic sync paused by {{.Paused.User}}">paused</span>
+{{- else if .Auto}} <span class="tag" title="Synced on its own after each fetch">auto</span>{{end}}
+{{- if .Prune}} <span class="tag" title="A sync removes the containers of services gone from Git">prune</span>{{end}}
+{{- end}}
+
 {{define "where" -}}
 <span class="muted small">checkout <code>{{short .Checkout.Commit}}</code>
   {{- with .Source}}{{if .Commit}} · {{.Branch}} <code>{{short .Commit}}</code>{{if .Behind}}, {{many .Behind "commit"}} ahead{{end}}, fetched <span title="{{local .Fetched.At}}">{{ago .Fetched.At}}</span>{{end}}{{else}} · Git is not followed{{end}}
@@ -115,6 +124,7 @@
 {{template "top" .}}
 <p class="crumb"><a href="/?host={{.Host}}">{{.Host}}</a></p>
 <h1 class="title">{{.App}}</h1>
+<div id="pause-msg" aria-live="polite"></div>
 <div hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
 <div id="sync-msg" aria-live="polite"></div>
 <div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff" hx-trigger="load" hx-swap="outerHTML"></div>
@@ -126,7 +136,7 @@
 {{define "app-status" -}}
 {{if .Err}}<p class="msg bad">{{.Err}}</p>{{else}}
 <div class="summary">
-  {{template "badge" .Stack.Sync}}{{if .Stack.Health}} {{template "badge" .Stack.Health}}{{end}}
+  {{template "badge" .Stack.Sync}}{{if .Stack.Health}} {{template "badge" .Stack.Health}}{{end}}{{template "tags" .Stack}}
   {{template "where" .Report}}
 </div>
 <div class="actions">
@@ -134,8 +144,15 @@
   {{else if .Report.Syncing}}<span class="chip busy">{{if eq .Report.Syncing.Stack .Stack.Name}}Syncing, asked by {{.Report.Syncing.User}}{{else}}{{.Host}} is syncing {{.Report.Syncing.Stack}}{{end}}</span>
   {{else if not .Report.Settings}}<button type="button" class="button primary" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/sync" hx-target="#sync-msg" hx-disabled-elt="this" hx-confirm="Sync {{.Stack.Name}} on {{.Host}}? The host's checkout moves to the commit Git has, and the application's containers that differ are made again.">Sync</button>
   {{end}}
+  {{if and .Stack.Auto (not .Stack.Manual)}}
+  {{if .Stack.Paused}}<span class="muted small">Automatic sync paused by {{.Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.</span>
+  <button type="button" class="button" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-target="#pause-msg" hx-disabled-elt="this">Start automatic sync</button>
+  {{else}}<span class="muted small">Synced on its own after each fetch{{with .Report.Window}}, except in the sync window {{.}} that is on now{{end}}.</span>
+  <button type="button" class="button" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="Pause the automatic sync of {{.Stack.Name}} on {{.Host}}? It stays paused until someone starts it again, and Sync still works.">Pause automatic sync</button>
+  {{end}}{{end}}
 </div>
 {{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
+{{with .Report.Env}}<p class="msg bad">No application here can be synced: {{.}}</p>{{end}}
 {{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
 {{with .Stack.Err}}<p class="msg bad">{{.}}</p>{{end}}
 {{if .Stack.New}}<div class="card empty">This application is in Git only. The host does not have its files yet.</div>{{end}}
@@ -189,6 +206,12 @@
 {{define "app-sync" -}}
 {{if .Err}}<p class="msg bad">The sync did not start: {{.Err}}</p>
 {{else}}<p class="msg">The sync of {{.Run.Stack}} started. Its progress shows below.</p>{{end}}
+{{- end}}
+
+{{define "app-pause" -}}
+{{if .Err}}<p class="msg bad">{{if .Paused}}The automatic sync was not paused{{else}}The automatic sync did not start again{{end}}: {{.Err}}</p>
+{{else if .Paused}}<p class="msg">The automatic sync of {{.App}} is paused.</p>
+{{else}}<p class="msg">The automatic sync of {{.App}} started again.</p>{{end}}
 {{- end}}
 
 {{define "app-history" -}}

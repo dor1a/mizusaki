@@ -9,6 +9,18 @@ work() {
   git config user.name local
   git config user.email local@example.com
 }
+settings() { # [windows]: the settings of the example, with the windows given
+  windows=""
+  [ -z "${1:-}" ] || windows=",
+  \"windows\": [$1]"
+  cat > ../.cd/mizusaki.json <<EOF
+{
+  "manual": ["alpha/10-edge"],
+  "auto": ["beta/*"],
+  "prune": ["beta/50-apps"]$windows
+}
+EOF
+}
 publish() { # <message>
   git add -A
   git commit -qm "$1"
@@ -63,6 +75,33 @@ unbreak) # and then fixes it
   sed -i 's|image: busybox:no-such-tag|image: busybox:1.37|' 50-apps/docker-compose.yml
   publish "fix(apps): back to an image that exists on $host"
   ;;
+kill) # someone removes a container of this host's 50-apps by hand
+  docker rm -f "$(docker ps -q --filter label=com.docker.compose.project=50-apps | head -1)" > /dev/null
+  ;;
+drop) # someone removes the helper service from beta's 50-apps in Git
+  work
+  sed -i '/^  helper:/,$d' 50-apps/docker-compose.yml
+  publish "feat(apps): drop the helper on $host"
+  ;;
+window) # someone sets a sync window that is on now, for an hour either way
+  work
+  now=$(date +%s)
+  settings "{\"from\": \"$(date -u -d "@$((now - 3600))" +%H:%M)\", \"to\": \"$(date -u -d "@$((now + 3600))" +%H:%M)\", \"zone\": \"UTC\"}"
+  publish "chore: a sync window that is on now"
+  ;;
+nowindow) # and takes it out again
+  work
+  settings
+  publish "chore: no sync window"
+  ;;
+env) # someone lists a key in the example that the host's env file lacks
+  work
+  printf 'NEW_KEY=\n' >> .env.example
+  publish "feat: a new key on $host"
+  ;;
+envfix) # and the host's env file gets it
+  printf 'NEW_KEY=set-on-%s\n' "$host" >> /docker/compose/.env
+  ;;
 dirty) # someone edits a tracked file on the host and does not commit it
   printf '# edited on the host\n' >> /docker/compose/50-apps/docker-compose.yml
   ;;
@@ -70,12 +109,11 @@ clean) # and undoes it
   git -C /docker/compose-stack checkout -- .
   ;;
 orphan) # a service is gone from the files and its container still runs
-  docker run -d --name 50-apps-former-1 \
-    --label com.docker.compose.project=50-apps --label com.docker.compose.service=former \
-    --label com.docker.compose.oneoff=False busybox:1.37 sleep 1000000 > /dev/null
+  printf 'services:\n  former:\n    image: busybox:1.37\n    command: ["sleep", "1000000"]\n' > /tmp/former.yml
+  docker compose --progress quiet -p 50-apps -f /tmp/former.yml up -d
   ;;
 *)
-  echo "use change, new, pull, up, file, orphan, rules, broken, unbreak, dirty or clean" >&2
+  echo "use change, new, pull, up, file, orphan, rules, broken, unbreak, kill, drop, window, nowindow, env, envfix, dirty or clean" >&2
   exit 1
   ;;
 esac

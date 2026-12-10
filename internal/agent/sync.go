@@ -89,6 +89,13 @@ func (a *Agent) check(ctx context.Context, r protocol.Report, stack string) erro
 			return fmt.Errorf("the checkout has commits that %s in Git does not have; push or drop them first", src.Branch)
 		}
 	}
+	var commit string
+	if r.Source != nil {
+		commit = r.Source.Commit
+	}
+	if err := a.checkEnv(ctx, commit, r.Checkout.Prefix, stack); err != nil {
+		return err
+	}
 	return a.owned(ctx)
 }
 
@@ -159,7 +166,15 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 		return err
 	}
 	run.From, run.To = c.Commit, c.Commit
-	if a.source != nil {
+	var prune bool
+	if a.source == nil {
+		run.Target = c.Commit
+		settings, err := a.settings(ctx, "")
+		if err != nil {
+			return fmt.Errorf("the settings cannot be read, so no stack is synced until they are fixed: %w", err)
+		}
+		prune = settings.IsPrune(c.Prefix, run.Stack)
+	} else {
 		if err := fetch(ctx); err != nil {
 			return fmt.Errorf("fetching from Git: %w", err)
 		}
@@ -167,6 +182,7 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 		if err != nil {
 			return err
 		}
+		run.Target = tip
 		// check went by the settings fetched before; the commits just fetched
 		// can make the stack manual only (R32) or break them.
 		settings, err := a.settings(ctx, tip)
@@ -175,6 +191,15 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 		}
 		if settings.IsManual(c.Prefix, run.Stack) {
 			return fmt.Errorf("%s is synced by hand only (%s)", run.Stack, SettingsFile)
+		}
+		if run.Auto && !settings.IsAuto(c.Prefix, run.Stack) {
+			return fmt.Errorf("%s is no longer synced on its own (%s)", run.Stack, SettingsFile)
+		}
+		prune = settings.IsPrune(c.Prefix, run.Stack)
+		// The commit the sync is for is noted before anything is written, so a
+		// sync cut short counts against it (R37).
+		if err := a.history.Put(*run); err != nil {
+			return err
 		}
 		if tip != c.Commit {
 			if !a.source.Contains(ctx, tip, c.Commit) {
@@ -203,6 +228,10 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 	if !slices.Contains(stacks, run.Stack) {
 		return fmt.Errorf("Git has no %s/%s any more", strings.TrimSuffix(c.Prefix, "/"), run.Stack)
 	}
+	// The commits brought in can list more keys in the example (R41).
+	if err := a.checkEnv(ctx, "", c.Prefix, run.Stack); err != nil {
+		return err
+	}
 	st, p, err := a.one(ctx, run.Stack)
 	if err != nil {
 		return err
@@ -211,12 +240,18 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 	if err != nil {
 		return err
 	}
-	if st.Sync == status.Synced {
+	// With prune on (R39), containers of services gone from Git are reason
+	// enough to bring the stack up.
+	if st.Sync == status.Synced && !(prune && len(st.Orphans) > 0) {
 		run.Result = history.Unchanged
 		return a.record(ctx, run, p, before)
 	}
 	project := p.Name
-	err = a.up(ctx, run.Stack)
+	var upArgs []string
+	if prune {
+		upArgs = []string{"--remove-orphans"}
+	}
+	err = a.up(ctx, run.Stack, upArgs...)
 	if err == nil {
 		// Compose does not see what changed in a mounted file, so the services
 		// that are OutOfSync for that alone are made again.
@@ -249,7 +284,17 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 		return idErr
 	}
 	run.Result = history.Succeeded
-	return a.record(ctx, run, p, after)
+	if err := a.record(ctx, run, p, after); err != nil {
+		return err
+	}
+	// What is running now has to be what Git has, or syncing again on its own
+	// would only do the same (R37).
+	final, _, err := a.one(ctx, run.Stack)
+	if err != nil {
+		return err
+	}
+	run.Unsettled = final.Sync != status.Synced || (prune && len(final.Orphans) > 0)
+	return nil
 }
 
 // containerIDs are the IDs of a project's containers by their service, each

@@ -37,14 +37,23 @@ type Run struct {
 	Stack string `json:"stack"`
 	// User is who asked for it, as the server names them.
 	User string `json:"user"`
+	// Auto is set for a sync the agent started on its own (R36).
+	Auto bool `json:"auto,omitempty"`
 	// From and To are the commits of the checkout before and after.
-	From     string    `json:"from,omitempty"`
-	To       string    `json:"to,omitempty"`
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
+	// Target is the commit in Git the sync was for: the tip of the branch
+	// followed, or the checkout's commit when none is. An automatic sync is
+	// not started again for the commit one failed for (R37).
+	Target   string    `json:"target,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitzero"`
 	Result   Result    `json:"result"`
 	// Err is why it failed. It never holds what a command printed (R30).
 	Err string `json:"error,omitempty"`
+	// Unsettled is set when the stack was still not as Git has it after the
+	// sync ended. An automatic sync is not started again for its commit (R37).
+	Unsettled bool `json:"unsettled,omitempty"`
 	// Recreated are the services whose containers it replaced.
 	Recreated []string `json:"recreated,omitempty"`
 }
@@ -79,6 +88,13 @@ type record struct {
 	// Runs are the newest first.
 	Runs     []Run     `json:"runs"`
 	Deployed *Deployed `json:"deployed,omitempty"`
+	Paused   *Pause    `json:"paused,omitempty"`
+}
+
+// Pause is who paused the automatic sync of a stack (R40) and when.
+type Pause struct {
+	User string    `json:"user"`
+	At   time.Time `json:"at"`
 }
 
 // Store is the files in one directory.
@@ -202,6 +218,28 @@ func (s *Store) SetDeployed(stack string, d Deployed) error {
 		return err
 	}
 	r.Deployed = &d
+	return s.write(stack, r)
+}
+
+// Paused returns the pause of a stack's automatic sync, nil when it is not
+// paused.
+func (s *Store) Paused(stack string) (*Pause, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	return r.Paused, err
+}
+
+// SetPaused pauses the automatic sync of a stack, or starts it again with
+// nil.
+func (s *Store) SetPaused(stack string, p *Pause) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	if err != nil {
+		return err
+	}
+	r.Paused = p
 	return s.write(stack, r)
 }
 
