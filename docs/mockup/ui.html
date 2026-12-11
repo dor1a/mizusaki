@@ -1,0 +1,1688 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Applications · mizusaki (mockup v3)</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiIgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2Ij4KICA8cmVjdCB3aWR0aD0iOTYiIGhlaWdodD0iOTYiIHJ4PSIyMiIgZmlsbD0iIzFhMWIyNiIvPgogIDxyZWN0IHg9IjEyIiB5PSIxMiIgd2lkdGg9IjIwIiBoZWlnaHQ9IjI2IiByeD0iNCIgZmlsbD0iI2Y3NzY4ZSIvPgogIDxwb2x5Z29uIHBvaW50cz0iNjIsODQgODYsODQgNzQsNTgiIGZpbGw9IiM5ZWNlNmEiLz4KICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg0Nyw0OSkgcm90YXRlKC00NSkgc2NhbGUoMi4xKSI+PHBvbHlnb24gcG9pbnRzPSItMTMsLTUuNSA4LC01LjUgMTUsMCA4LDUuNSAtMTMsNS41IiBmaWxsPSIjNDE0ODY4Ii8+PHJlY3QgeD0iLTYuNSIgeT0iLTMuNSIgd2lkdGg9IjYiIGhlaWdodD0iNyIgcng9IjAuOCIgZmlsbD0iIzdhYTJmNyIvPjxyZWN0IHg9IjAuNSIgeT0iLTMuNSIgd2lkdGg9IjYiIGhlaWdodD0iNyIgcng9IjAuOCIgZmlsbD0iIzdhYTJmNyIvPjxyZWN0IHg9Ii0xMS41IiB5PSItMyIgd2lkdGg9IjQiIGhlaWdodD0iNiIgcng9IjAuOCIgZmlsbD0iI2MwY2FmNSIvPjwvZz4KPC9zdmc+">
+<style>
+/* Colors copied from internal/web/static/style.css as they are. */
+:root {
+  --bg: #f4f5f9;
+  --panel: #ffffff;
+  --panel-2: #eef0f6;
+  --text: #1a1b26;
+  --muted: #5b6283;
+  --line: #dde0ea;
+  --accent: #2e7de9;
+  --accent-ink: #ffffff;
+  --accent-weak: rgba(46, 125, 233, 0.12);
+  --error: #c64343;
+  --error-weak: rgba(198, 67, 67, 0.1);
+  --done: #2f7a4f;
+  --done-weak: rgba(47, 122, 79, 0.12);
+  --warn: #b7791f;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 2px 6px rgba(16, 24, 40, 0.06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    --bg: #16161e;
+    --panel: #1f2335;
+    --panel-2: #262b40;
+    --text: #c0caf5;
+    --muted: #8a93b8;
+    --line: #2f354b;
+    --accent: #7aa2f7;
+    --accent-ink: #16161e;
+    --accent-weak: rgba(122, 162, 247, 0.16);
+    --error: #f7768e;
+    --error-weak: rgba(247, 118, 142, 0.13);
+    --done: #9ece6a;
+    --done-weak: rgba(158, 206, 106, 0.14);
+    --warn: #e0af68;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+}
+:root[data-mode="dark"] {
+  --bg: #16161e;
+  --panel: #1f2335;
+  --panel-2: #262b40;
+  --text: #c0caf5;
+  --muted: #8a93b8;
+  --line: #2f354b;
+  --accent: #7aa2f7;
+  --accent-ink: #16161e;
+  --accent-weak: rgba(122, 162, 247, 0.16);
+  --error: #f7768e;
+  --error-weak: rgba(247, 118, 142, 0.13);
+  --done: #9ece6a;
+  --done-weak: rgba(158, 206, 106, 0.14);
+  --warn: #e0af68;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+/* Base rules taken from the app's style.css. */
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+.layout { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: calc(100vh - 33px); }
+.sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; display: flex; flex-direction: column; gap: 18px; padding: 18px 12px; background: var(--panel); border-right: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; color: var(--text); text-decoration: none; font-weight: 750; font-size: 19px; }
+.brand svg { width: 28px; height: 28px; flex: none; }
+.side-nav { display: flex; flex-direction: column; gap: 2px; }
+.side-nav a, .side-hosts a { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: 14px; }
+.side-nav a:hover, .side-hosts a:hover { color: var(--text); background: var(--panel-2); }
+.side-nav a[aria-current="page"], .side-hosts a[aria-current="true"] { color: var(--accent); background: var(--accent-weak); }
+.side-nav svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.side-hosts { display: flex; flex-direction: column; gap: 2px; }
+.side-hosts h3 { margin: 0 0 4px; padding: 0 10px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.side-hosts .hn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-hosts .count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--error-weak); color: var(--error); font-size: 12px; font-weight: 700; text-align: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--done); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--error); }
+.side-foot .version { display: flex; align-items: center; gap: 8px; }
+.side-foot .version span { min-width: 0; overflow-wrap: anywhere; }
+.side-foot .version a { display: inline-flex; flex: none; color: inherit; }
+.side-foot .version a:hover { color: var(--text); }
+.side-foot .version svg { width: 14px; height: 14px; fill: currentColor; }
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 0 8px; }
+.account { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: 14px; }
+.who .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.face { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-weak); color: var(--accent); font-size: 13px; font-weight: 800; }
+main.content { padding: 22px 28px 72px; width: 100%; min-width: 0; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.icon-btn:hover { background: var(--panel-2); color: var(--text); }
+.icon-btn svg, .mode-fab svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.mode-fab { position: fixed; right: 18px; bottom: 18px; z-index: 30; display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; padding: 0; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; }
+.mode-fab:hover { color: var(--text); background: var(--panel-2); }
+.i-moon { display: none; }
+:root[data-mode="dark"] .i-sun { display: none; }
+:root[data-mode="dark"] .i-moon { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) .i-sun { display: none; }
+  :root:not([data-mode="light"]) .i-moon { display: block; }
+}
+a { color: var(--accent); }
+.button.primary { display: inline-block; padding: 8px 18px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+.button.primary:hover { filter: brightness(1.06); }
+.button.primary:disabled { opacity: 0.6; cursor: not-allowed; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.msg { margin: 0 0 12px; overflow-wrap: anywhere; }
+.msg.bad { color: var(--error); }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.title { font-size: 20px; margin: 0 0 16px; overflow-wrap: anywhere; }
+.crumb { margin: 0 0 2px; font-size: 14px; color: var(--muted); }
+.crumb a { color: var(--muted); text-decoration: none; }
+.crumb a:hover { color: var(--accent); }
+.section-title { margin: 22px 0 10px; font-size: 15px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; margin-bottom: 14px; }
+.group { margin-bottom: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+.group-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 12px 16px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.group-head h2 { margin: 0 4px 0 0; font-size: 17px; }
+.group table.list { border: 0; border-radius: 0; box-shadow: none; }
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.chip.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); border-color: transparent; color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
+.chip.bad { background: var(--error-weak); border-color: transparent; color: color-mix(in srgb, var(--error) 75%, var(--text)); }
+.chip.busy { background: var(--accent-weak); border-color: transparent; color: var(--accent); }
+table.list { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow); }
+table.list th { text-align: left; font-size: 13px; color: var(--muted); font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+table.list td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 14px; }
+table.list tr:last-child td { border-bottom: 0; }
+td .name { font-weight: 650; overflow-wrap: anywhere; }
+td .name a { color: inherit; text-decoration: none; }
+td .name a:hover { color: var(--accent); }
+table.facts th[scope="row"] { width: 1%; white-space: nowrap; vertical-align: top; font-size: 14px; }
+table.facts code { margin-right: 4px; }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 650; white-space: nowrap; background: var(--panel-2); color: var(--muted); }
+.badge.good { background: var(--done-weak); color: var(--done); }
+.badge.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: color-mix(in srgb, var(--warn) 75%, var(--text)); }
+.badge.busy { background: var(--accent-weak); color: var(--accent); }
+.badge.bad { background: var(--error-weak); color: var(--error); }
+.tag { display: inline-block; padding: 0 7px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tag.warn { border-color: transparent; background: color-mix(in srgb, var(--warn) 18%, transparent); color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
+.tag.bad { border-color: transparent; background: var(--error-weak); color: var(--error); }
+.diff { margin: 0 0 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+.diff-head { padding: 8px 14px; background: var(--panel-2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.diff pre { margin: 0; padding: 8px 0; overflow-x: auto; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diff pre span { display: block; min-width: max-content; padding: 0 14px; }
+.diff .add { background: var(--done-weak); }
+.diff .del { background: var(--error-weak); }
+.diff .hunk { color: var(--muted); }
+
+/* Mockup only below. */
+.mock-banner { position: relative; z-index: 5; padding: 6px 16px; background: var(--accent-weak); color: var(--accent); border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 650; text-align: center; }
+.page-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 14px; }
+.page-head .title { margin: 0 auto 0 0; }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--panel-2); }
+.btn.on { background: var(--accent-weak); color: var(--accent); border-color: transparent; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.btn .badge { padding: 0 7px; font-size: 12px; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+@media (max-width: 1150px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.scard { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 13px 16px; min-width: 0; }
+.scard h3 { margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.scard .big { font-size: 28px; font-weight: 750; line-height: 1.1; }
+.scard p { margin: 2px 0 10px; }
+.bar { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--panel-2); margin: 8px 0 10px; }
+.bar span { display: block; height: 100%; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.legend button { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.legend button:hover { background: var(--panel-2); }
+.legend button.on { border-color: var(--accent); background: var(--accent-weak); }
+.legend button.zero { color: var(--muted); }
+.legend b { font-weight: 700; }
+.sw { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+select, input[type="search"] { font: inherit; font-size: 13.5px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+.filters .grow { flex: 1; min-width: 160px; }
+.filters .grow input { width: 100%; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; flex: none; }
+.seg button { border: 0; background: var(--panel); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; padding: 5px 12px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent-weak); color: var(--accent); }
+.st { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ico { width: 16px; height: 16px; flex: none; }
+.ico.h-healthy { fill: var(--done); }
+.ico.h-degraded { fill: var(--error); }
+.ico.h-progressing { fill: none; stroke: var(--accent); stroke-linecap: round; }
+.ico.h-missing { fill: none; stroke: var(--warn); }
+.ico.s-synced { fill: var(--done); }
+.ico.s-out { fill: var(--warn); }
+.ico.s-fail { fill: var(--error); }
+.ico.s-syncing { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.ico .in { fill: none; stroke: var(--panel); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.spin { animation: spin 1s linear infinite; transform-origin: 50% 50%; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.ell { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apps-t td { vertical-align: middle; }
+@media (min-width: 1000px) {
+  table.apps-t { table-layout: fixed; }
+  .apps-t .c-app { width: 17%; }
+  .apps-t .c-health { width: 125px; }
+  .apps-t .c-sync { width: 120px; }
+  .apps-t .c-svc { width: 140px; }
+  .apps-t .c-auto { width: 165px; }
+  .apps-t .c-last { width: 200px; }
+}
+.apps-t td.c-auto, .apps-t td.c-last { white-space: nowrap; }
+.empty-row { padding: 14px 16px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; padding: 14px; }
+.tile { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 12px 19px; overflow: hidden; min-width: 0; }
+.tile::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--band); }
+.tile h4 { margin: 0 0 8px; font-size: 15px; }
+.tile h4 a { color: inherit; text-decoration: none; }
+.tile h4 a:hover { color: var(--accent); }
+.tile dl { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 3px 8px; margin: 0 0 10px; font-size: 13px; }
+.tile dt { color: var(--muted); }
+.tile dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile .row { display: flex; gap: 8px; }
+
+/* Application page */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.status-panel { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 14px; }
+.status-panel > div { padding: 12px 16px; min-width: 0; }
+.status-panel > div + div { border-left: 1px solid var(--line); }
+.status-panel h3 { margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.status-panel .main { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; }
+.status-panel .main .ico { width: 22px; height: 22px; }
+.status-panel p { margin: 4px 0 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.status-panel p b { color: var(--text); font-weight: 650; }
+.tree-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.tree-tools .sep { width: 1px; height: 22px; background: var(--line); }
+.tree-tools .hint { margin-left: auto; }
+.zoom { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+.zoom button { border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; min-width: 30px; height: 30px; cursor: pointer; }
+.zoom button:hover { background: var(--panel-2); }
+.zoom .pct { min-width: 56px; font-size: 13px; color: var(--muted); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+
+/* v3: the pane is shorter than v2's calc(100vh - 380px) with 520px at least. */
+.tree-pane { position: relative; height: calc(100vh - 470px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tree-pane.dragging { cursor: grabbing; }
+.tree-pane.dragging .node { cursor: grabbing; }
+.world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.edges path { fill: none; stroke: color-mix(in srgb, var(--muted) 60%, transparent); stroke-width: 1.4; }
+.edges path.hl { stroke: var(--accent); stroke-width: 1.8; }
+.edges path.dim { stroke-opacity: 0.18; }
+.edges path.flow { stroke: var(--accent); stroke-dasharray: 6 5; animation: flow 0.7s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -11; } }
+.node { position: absolute; left: 0; top: 0; width: 236px; height: 60px; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); cursor: pointer; }
+.node:hover, .node.hl { border-color: var(--accent); }
+.node.hdim, .node.fdim { filter: opacity(0.3); }
+.node.match { box-shadow: 0 0 0 2px var(--accent); }
+.node .kind { width: 48px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border-right: 1px solid var(--line); color: var(--muted); font-size: 9.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.node .kind svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.node.root .kind { color: var(--accent); }
+.node .body { flex: 1; min-width: 0; padding: 6px 14px 6px 9px; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+.node .nm { font-size: 13px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.node .meta { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.node .meta .ico { width: 14px; height: 14px; }
+.node .meta .tag { font-size: 10.5px; padding: 0 5px; }
+.node.orphan { border-style: dashed; border-color: var(--muted); background: transparent; box-shadow: none; }
+.node.orphan .kind { border-right-style: dashed; }
+.node.progressing { animation: pulse-blue 1.6s ease-out infinite; }
+.node.degraded { animation: pulse-red 1.6s ease-out infinite; }
+@keyframes pulse-blue { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 100% { box-shadow: 0 0 0 11px color-mix(in srgb, var(--accent) 0%, transparent); } }
+@keyframes pulse-red { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--error) 55%, transparent); } 100% { box-shadow: 0 0 0 11px color-mix(in srgb, var(--error) 0%, transparent); } }
+.fold { position: absolute; right: -11px; top: 50%; transform: translateY(-50%); min-width: 22px; height: 22px; padding: 0 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); font: 700 11.5px/20px -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer; z-index: 2; }
+.fold:hover { color: var(--accent); border-color: var(--accent); }
+.res-list .indent { display: inline-block; }
+
+/* Drawers */
+.backdrop { position: fixed; inset: 0; z-index: 40; background: rgba(10, 12, 20, 0.32); opacity: 0; transition: opacity 0.22s ease; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 41; width: min(760px, 94vw); display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18); transform: translateX(100%); transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.backdrop.open { opacity: 1; }
+.drawer.open { transform: none; }
+@media (prefers-reduced-motion: reduce) { .backdrop, .drawer { transition: none; } }
+.backdrop[hidden], .drawer[hidden] { display: none; }
+.drawer-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px 12px 18px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.drawer-head .kindlabel { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.drawer-head h2 { margin: 0; font-size: 17px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.drawer-tabs { display: flex; gap: 2px; padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; }
+.drawer-tabs button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 9px 12px; color: var(--muted); font: inherit; font-size: 14px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.drawer-tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+.drawer-body { flex: 1; overflow: auto; padding: 16px 18px 48px; }
+.drawer-body > .section-title:first-child { margin-top: 0; }
+pre.code { margin: 0; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: auto; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.steps { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.steps li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.steps li:last-child { border-bottom: 0; }
+.steps li.pending { color: var(--muted); }
+.steps li.skipped { color: var(--muted); text-decoration: line-through; }
+.steps .t { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+.opt { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; cursor: pointer; }
+.opt input { margin-top: 4px; }
+.opt .muted { display: block; }
+.pick { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 12px; }
+.pick label { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 14px; cursor: pointer; }
+.pick label .st { margin-left: auto; font-size: 13px; }
+.note { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 14%, transparent); color: color-mix(in srgb, var(--warn) 55%, var(--text)); font-size: 13.5px; margin: 12px 0; }
+.note.info { background: var(--accent-weak); color: color-mix(in srgb, var(--accent) 75%, var(--text)); }
+.hist { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; }
+.hist-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 6px; }
+.hist-head .when { margin-left: auto; }
+.hist .msg { margin: 6px 0 0; }
+.hist .confirm { margin-top: 8px; }
+.events { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.events li { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.events li:last-child { border-bottom: 0; }
+.events .when { margin-left: auto; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
+.events .bar-l { width: 3px; border-radius: 2px; flex: none; background: var(--line); }
+.events .good .bar-l { background: var(--done); }
+.events .warn .bar-l { background: var(--warn); }
+.events .bad .bar-l { background: var(--error); }
+@media (max-width: 860px) {
+  .layout { display: block; }
+  .sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side-hosts { flex-direction: row; flex-wrap: wrap; width: 100%; }
+  .side-hosts h3 { display: none; }
+  .side-foot { margin-top: 0; margin-left: auto; flex-direction: row; align-items: center; }
+  main.content { padding: 16px 16px 72px; }
+  .status-panel { grid-template-columns: 1fr; }
+  .status-panel > div + div { border-left: 0; border-top: 1px solid var(--line); }
+}
+</style>
+<script>
+// Apply a stored light or dark choice before the first paint, like mode.js.
+(function () {
+  try {
+    var m = localStorage.getItem("mizusaki-mockup-mode");
+    if (m === "light" || m === "dark") document.documentElement.setAttribute("data-mode", m);
+  } catch (e) {}
+})();
+</script>
+</head>
+<body>
+<div class="mock-banner">Mockup v3 of the mizusaki UI. Fake data; nothing here talks to a server. New in v3: a shorter tree pane and zoom (wheel, +/−, Fit).</div>
+<div class="layout">
+<aside class="sidebar">
+  <a class="brand" href="#/"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" aria-hidden="true">
+  <rect width="96" height="96" rx="22" fill="#1a1b26"/>
+  <rect x="12" y="12" width="20" height="26" rx="4" fill="#f7768e"/>
+  <polygon points="62,84 86,84 74,58" fill="#9ece6a"/>
+  <g transform="translate(47,49) rotate(-45) scale(2.1)"><polygon points="-13,-5.5 8,-5.5 15,0 8,5.5 -13,5.5" fill="#414868"/><rect x="-6.5" y="-3.5" width="6" height="7" rx="0.8" fill="#7aa2f7"/><rect x="0.5" y="-3.5" width="6" height="7" rx="0.8" fill="#7aa2f7"/><rect x="-11.5" y="-3" width="4" height="6" rx="0.8" fill="#c0caf5"/></g>
+</svg><span>mizusaki</span></a>
+  <nav class="side-nav" aria-label="Pages">
+    <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>Applications</a>
+    <a href="#/notifications" data-nav="notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Notifications</a>
+    <a href="#/settings" data-nav="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</a>
+  </nav>
+  <nav class="side-hosts" id="side-hosts" aria-label="Hosts"></nav>
+  <div class="side-foot">
+    <div class="account">
+      <span class="who" title="Signed in as dor1"><span class="face" aria-hidden="true">D</span><span class="name">dor1</span></span>
+      <a class="icon-btn" href="#/" title="Sign out" aria-label="Sign out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/></svg></a>
+    </div>
+    <span class="muted small version"><span>mizusaki dev</span><a href="https://github.com/dor1a/mizusaki" rel="noopener" title="Source on GitHub" aria-label="Source on GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg></a></span>
+  </div>
+</aside>
+<main class="content" id="main"></main>
+</div>
+<div class="backdrop" id="backdrop" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Panel"></aside>
+<button type="button" id="mode-toggle" class="mode-fab" title="Switch light and dark" aria-label="Switch light and dark">
+  <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
+  <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>
+</button>
+<script>
+(function () {
+"use strict";
+
+// ---------- Helpers ----------
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const SEC = 1e3, MIN = 60e3, HOUR = 3600e3, DAY = 86400e3;
+const T0 = Date.now();
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function ago(at) {
+  const d = Math.max(0, Date.now() - at);
+  if (d < 5 * SEC) return "just now";
+  if (d < MIN) return Math.round(d / SEC) + "s ago";
+  if (d < HOUR) return Math.round(d / MIN) + "m ago";
+  if (d < DAY) return Math.round(d / HOUR) + "h ago";
+  return Math.round(d / DAY) + "d ago";
+}
+const age = (at) => ago(at).replace(" ago", "").replace("just now", "0s");
+function dur(ms) {
+  if (ms < MIN) return Math.round(ms / SEC) + "s";
+  return Math.floor(ms / MIN) + "m " + Math.round((ms % MIN) / SEC) + "s";
+}
+function fakeHex(seed, n) {
+  let h = 2166136261, out = "";
+  for (let i = 0; out.length < n; i++) {
+    h ^= seed.charCodeAt(i % seed.length) + i;
+    h = Math.imul(h, 16777619) >>> 0;
+    out += h.toString(16).padStart(8, "0");
+  }
+  return out.slice(0, n);
+}
+
+// ---------- Icons (ArgoCD style) ----------
+const HEART = "M12 20.3C6.4 16.2 3 13 3 9.1 3 6.3 5.2 4.2 7.9 4.2c1.6 0 3.1.8 4.1 2.1 1-1.3 2.5-2.1 4.1-2.1 2.7 0 4.9 2.1 4.9 4.9 0 3.9-3.4 7.1-9 11.2z";
+function hIcon(h) {
+  switch (h) {
+    case "Healthy": return '<svg class="ico h-healthy" viewBox="0 0 24 24" aria-hidden="true"><path d="' + HEART + '"/></svg>';
+    case "Degraded": return '<svg class="ico h-degraded" viewBox="0 0 24 24" aria-hidden="true"><path d="' + HEART + '"/><path class="in" d="M12.4 6.4 10.4 10.6l3.2 1.6-2 4.2"/></svg>';
+    case "Progressing": return '<svg class="ico h-progressing spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8a8.2 8.2 0 1 0 8.2 8.2" stroke-width="2.6"/></svg>';
+    default: return '<svg class="ico h-missing" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-width="2.2" stroke-dasharray="3.2 2.6"/></svg>';
+  }
+}
+function sIcon(s) {
+  switch (s) {
+    case "Synced": return '<svg class="ico s-synced" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M7.8 12.4l2.8 2.8 5.6-5.8"/></svg>';
+    case "OutOfSync": return '<svg class="ico s-out" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M12 16.6V7.8M8.4 11.2 12 7.6l3.6 3.6"/></svg>';
+    case "Syncing": return '<svg class="ico s-syncing spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>';
+    default: return '<svg class="ico s-fail" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M9 9l6 6M15 9l-6 6"/></svg>';
+  }
+}
+const stH = (h) => '<span class="st">' + hIcon(h) + h + "</span>";
+const stS = (s) => '<span class="st">' + sIcon(s) + s + "</span>";
+const KIND = {
+  stack: '<svg viewBox="0 0 24 24"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>',
+  service: '<svg viewBox="0 0 24 24"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
+  container: '<svg viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="11" rx="1.5"/><path d="M7.5 6.5v11M12 6.5v11M16.5 6.5v11"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg>',
+  dir: '<svg viewBox="0 0 24 24"><path d="M3.5 6.5h6l2 2h9v10h-17z"/></svg>',
+};
+const IC = {
+  details: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>',
+  diff: '<svg viewBox="0 0 24 24"><path d="M7 4v10M3 10l4 4 4-4M17 20V10M13 14l4-4 4 4"/></svg>',
+  sync: '<svg viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>',
+  status: '<svg viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></svg>',
+  history: '<svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></svg>',
+  close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  check: '<svg class="ico s-synced" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M7.8 12.4l2.8 2.8 5.6-5.8"/></svg>',
+  pending: '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+};
+
+// ---------- Fake data ----------
+const LATEST = "e4f5a6b";
+const COMMITS = {
+  "e4f5a6b": { author: "dor1", msg: "feat(monitoring): alert when a disk passes 90%", at: T0 - 14 * MIN },
+  "b7c8d9e": { author: "dor1", msg: "chore(ukai): run 0.1.9", at: T0 - 52 * MIN },
+  "9f8e7d6": { author: "dor1", msg: "chore(discord-bot): run 0.1.13", at: T0 - 3 * HOUR - 10 * MIN },
+  "a1b2c3d": { author: "dor1", msg: "fix(sso): send the login back to traefik after sign-in", at: T0 - 26 * HOUR },
+  "3e2f1a0": { author: "dor1", msg: "chore(dcgm): run dcgm-exporter 4.4.1", at: T0 - 2 * DAY - 2 * HOUR },
+  "7c6b5a4": { author: "dor1", msg: "chore(sso): run authentik 2026.11", at: T0 - 2 * DAY - 6 * HOUR },
+  "5d4c3b2": { author: "dor1", msg: "chore(edge): run traefik 3.6.2", at: T0 - 4 * DAY },
+  "6b5a4f3": { author: "dor1", msg: "chore(noroshi): run 0.3.2", at: T0 - 5 * DAY },
+  "2a1b0c9": { author: "dor1", msg: "chore(datastore): run valkey 9.0", at: T0 - 6 * DAY },
+  "4a3b2c1": { author: "dor1", msg: "chore(media): run plex 1.42.2", at: T0 - 7 * DAY },
+  "0c7b6a5": { author: "dor1", msg: "chore(monitoring): run grafana 12.3", at: T0 - 8 * DAY },
+  "0e9d8c7": { author: "dor1", msg: "feat(edge): route the status page", at: T0 - 11 * DAY },
+  "0d8c7b6": { author: "dor1", msg: "chore(datastore): run postgres 18.1", at: T0 - 15 * DAY },
+};
+const HOSTS = [
+  { name: "sol", seen: T0 - 3 * SEC, checkout: "9f8e7d6", behind: 2, compose: "2.40.3", dir: "/docker/compose-stack/sol" },
+  { name: "atsui", seen: T0 - 5 * SEC, checkout: "e4f5a6b", behind: 0, compose: "2.40.3", dir: "/docker/compose-stack/atsui" },
+];
+
+function svc(name, image, o) {
+  return Object.assign({ name, image, ports: [], networks: [], envFiles: [".env"], envVars: [], mounts: [], containers: [], sync: "Synced", reason: "", events: [], syncing: false }, o);
+}
+function ctr(name, o) {
+  return Object.assign({ name, state: "running", health: "healthy", restarts: 0, started: T0 - 2 * DAY, events: [] }, o);
+}
+function mnt(src, dst, o) {
+  return Object.assign({ src, dst, ro: false, git: src.startsWith("./"), fstate: "" }, o);
+}
+function run(id, result, at, secs, commit, by, recreated, error) {
+  return { run: id, result, at, dur: secs * SEC, commit, by, recreated: recreated || [], error: error || "" };
+}
+function ev(at, text, tone) { return { at, text, tone: tone || "" }; }
+
+const APPS = [
+  {
+    host: "sol", name: "10-edge", auto: "on", deployed: "5d4c3b2",
+    services: [
+      svc("traefik", "traefik:v3.6.2", {
+        ports: ["80:80", "443:443"], networks: ["edge", "socket-proxy"], envVars: ["CF_DNS_API_TOKEN", "TRAEFIK_ACME_EMAIL"],
+        mounts: [mnt("./traefik/traefik.yml", "/etc/traefik/traefik.yml", { ro: true }), mnt("./traefik/dynamic", "/etc/traefik/dynamic", { ro: true }), mnt("${TRAEFIK_DATA_PATH}/acme", "/acme")],
+        containers: [ctr("10-edge-traefik-1", { started: T0 - 4 * DAY })],
+        events: [ev(T0 - 4 * DAY, "Recreated by sync r-0391 (image changed)", "good")],
+      }),
+      svc("cloudflared", "cloudflare/cloudflared:2026.11.1", {
+        networks: ["edge"], envVars: ["TUNNEL_TOKEN"],
+        containers: [ctr("10-edge-cloudflared-1", { started: T0 - 11 * DAY, health: "none" })],
+      }),
+    ],
+    history: [
+      run("r-0391", "Succeeded", T0 - 4 * DAY, 9, "5d4c3b2", "mizusaki", ["traefik"]),
+      run("r-0352", "Succeeded", T0 - 11 * DAY, 7, "0e9d8c7", "mizusaki", ["traefik"]),
+    ],
+  },
+  {
+    host: "sol", name: "20-datastore", auto: "off", deployed: "2a1b0c9",
+    services: [
+      svc("postgres", "postgres:18.1-alpine", {
+        networks: ["datastore"], envVars: ["POSTGRES_PASSWORD", "POSTGRES_USER"],
+        mounts: [mnt("./postgres/init", "/docker-entrypoint-initdb.d", { ro: true }), mnt("${POSTGRES_DATA_PATH}", "/var/lib/postgresql")],
+        containers: [ctr("20-datastore-postgres-1", { started: T0 - 15 * DAY })],
+      }),
+      svc("valkey", "valkey/valkey:9.0.0-alpine", {
+        networks: ["datastore"], envVars: ["VALKEY_PASSWORD"],
+        mounts: [mnt("./valkey/valkey.conf", "/etc/valkey/valkey.conf", { ro: true }), mnt("${VALKEY_DATA_PATH}", "/data")],
+        containers: [ctr("20-datastore-valkey-1", { started: T0 - 6 * DAY })],
+      }),
+    ],
+    history: [
+      run("r-0377", "Succeeded", T0 - 6 * DAY, 21, "2a1b0c9", "dor1", ["valkey"]),
+      run("r-0301", "Succeeded", T0 - 15 * DAY, 18, "0d8c7b6", "dor1", ["postgres"]),
+    ],
+  },
+  {
+    host: "sol", name: "30-sso", auto: "on", deployed: "a1b2c3d",
+    services: [
+      svc("authentik-server", "ghcr.io/goauthentik/server:2026.11.1", {
+        networks: ["sso", "edge"], envVars: ["AUTHENTIK_POSTGRESQL__PASSWORD", "AUTHENTIK_SECRET_KEY"],
+        mounts: [mnt("./authentik/blueprints", "/blueprints/custom", { ro: true }), mnt("${AUTHENTIK_DATA_PATH}/media", "/media")],
+        containers: [ctr("30-sso-authentik-server-1", { started: T0 - 26 * HOUR })],
+      }),
+      svc("authentik-worker", "ghcr.io/goauthentik/server:2026.11.1", {
+        networks: ["sso"], envVars: ["AUTHENTIK_POSTGRESQL__PASSWORD", "AUTHENTIK_SECRET_KEY"],
+        mounts: [mnt("./authentik/blueprints", "/blueprints/custom", { ro: true })],
+        containers: [ctr("30-sso-authentik-worker-1", { started: T0 - 26 * HOUR })],
+      }),
+    ],
+    history: [
+      run("r-0409", "Succeeded", T0 - 26 * HOUR, 34, "a1b2c3d", "mizusaki", ["authentik-server", "authentik-worker"]),
+      run("r-0399", "Succeeded", T0 - 2 * DAY - 5 * HOUR, 41, "7c6b5a4", "dor1", ["authentik-server", "authentik-worker"]),
+      run("r-0398", "Failed", T0 - 2 * DAY - 6 * HOUR, 95, "7c6b5a4", "mizusaki", ["authentik-server"], "authentik-server did not turn healthy in 90s"),
+    ],
+  },
+  {
+    host: "sol", name: "40-monitoring", auto: "on", window: "01:00-05:00 Asia/Seoul", deployed: "3e2f1a0",
+    services: [
+      svc("prometheus", "prom/prometheus:v3.7.3", {
+        networks: ["monitoring"], envFiles: [],
+        sync: "OutOfSync", reason: "prometheus/rules/disk.yml is new in Git and mounted into this service.",
+        mounts: [
+          mnt("./prometheus/prometheus.yml", "/etc/prometheus/prometheus.yml", { ro: true }),
+          mnt("./prometheus/rules/disk.yml", "/etc/prometheus/rules/disk.yml", { ro: true, fstate: "new" }),
+          mnt("${PROMETHEUS_DATA_PATH}", "/prometheus"),
+        ],
+        containers: [ctr("40-monitoring-prometheus-1", { started: T0 - 8 * DAY })],
+        events: [ev(T0 - 14 * MIN, "Git main e4f5a6b adds prometheus/rules/disk.yml", "warn")],
+      }),
+      svc("grafana", "grafana/grafana:12.3.0", {
+        networks: ["monitoring", "edge"], envVars: ["GF_SECURITY_ADMIN_PASSWORD", "GF_SERVER_ROOT_URL"],
+        mounts: [mnt("./grafana/provisioning", "/etc/grafana/provisioning", { ro: true }), mnt("${GRAFANA_DATA_PATH}", "/var/lib/grafana")],
+        containers: [ctr("40-monitoring-grafana-1", { started: T0 - 8 * DAY })],
+      }),
+      svc("alloy", "grafana/alloy:v1.11.3", {
+        networks: ["monitoring"], envFiles: [],
+        mounts: [mnt("./alloy/config.alloy", "/etc/alloy/config.alloy", { ro: true })],
+        containers: [ctr("40-monitoring-alloy-1", { started: T0 - 2 * DAY - 2 * HOUR })],
+      }),
+      svc("loki", "grafana/loki:3.5.8", {
+        networks: ["monitoring"], envFiles: [],
+        mounts: [mnt("./loki/loki.yml", "/etc/loki/loki.yml", { ro: true }), mnt("${LOKI_DATA_PATH}", "/loki")],
+        containers: [ctr("40-monitoring-loki-1", { started: T0 - 8 * DAY })],
+      }),
+    ],
+    history: [
+      run("r-0402", "Succeeded", T0 - 2 * DAY - HOUR, 16, "3e2f1a0", "mizusaki", ["alloy"]),
+      run("r-0360", "Succeeded", T0 - 8 * DAY, 24, "0c7b6a5", "mizusaki", ["grafana"]),
+    ],
+  },
+  {
+    host: "sol", name: "50-apps", auto: "on", deployed: "9f8e7d6",
+    services: [
+      svc("discord-bot", "ghcr.io/example/discord-bot:0.1.13", {
+        networks: ["apps"], envVars: ["DISCORD_TOKEN", "PLEX_TOKEN", "PLEX_URL"],
+        mounts: [mnt("${KIZUNA_DATA_PATH}", "/data")],
+        containers: [ctr("50-apps-discord-bot-1", {
+          state: "restarting", health: "unhealthy", restarts: 5, started: T0 - 40 * SEC,
+          checks: [
+            { at: T0 - 50 * SEC, code: 1, out: "GET /healthz: connection refused" },
+            { at: T0 - 80 * SEC, code: 1, out: "GET /healthz: connection refused" },
+            { at: T0 - 110 * SEC, code: 1, out: "GET /healthz: context deadline exceeded" },
+          ],
+          events: [ev(T0 - 40 * SEC, "Restarted: exit code 1 (5th time)", "bad"), ev(T0 - 2 * HOUR, "Health check failed 3 times in a row", "bad"), ev(T0 - 3 * HOUR, "Created by sync r-0414", "good")],
+        })],
+        events: [ev(T0 - 40 * SEC, "Container restarted, 5 restarts since the sync", "bad"), ev(T0 - 3 * HOUR, "Recreated by sync r-0414 (image changed)", "good")],
+      }),
+      svc("noroshi", "ghcr.io/dor1a/noroshi:0.3.2", {
+        networks: ["apps", "edge"], envVars: ["NOROSHI_ADMIN_TOKEN"],
+        mounts: [mnt("./noroshi/sites.yml", "/etc/noroshi/sites.yml", { ro: true }), mnt("${NOROSHI_DATA_PATH}", "/data")],
+        containers: [ctr("50-apps-noroshi-1", { started: T0 - 5 * DAY })],
+      }),
+      svc("hikifune", "ghcr.io/dor1a/hikifune:0.2.1", {
+        networks: ["apps", "edge", "socket-proxy"], envVars: ["HIKIFUNE_OIDC_CLIENT_SECRET"],
+        containers: [ctr("50-apps-hikifune-1", { started: T0 - 3 * DAY })],
+      }),
+    ],
+    orphans: [ctr("50-apps-discord-bot-debug-1", { image: "alpine:3.22", started: T0 - 2 * HOUR, health: "none" })],
+    history: [
+      run("r-0414", "Succeeded", T0 - 3 * HOUR, 28, "9f8e7d6", "mizusaki", ["discord-bot"]),
+      run("r-0388", "Succeeded", T0 - 5 * DAY, 19, "6b5a4f3", "mizusaki", ["noroshi"]),
+    ],
+  },
+  {
+    host: "atsui", name: "40-monitoring", auto: "on", deployed: "3e2f1a0",
+    services: [
+      svc("node-exporter", "prom/node-exporter:v1.10.2", { networks: ["monitoring"], envFiles: [], containers: [ctr("40-monitoring-node-exporter-1", { started: T0 - 9 * DAY, health: "none" })] }),
+      svc("dcgm-exporter", "nvcr.io/nvidia/k8s/dcgm-exporter:4.4.1-4.6.0-ubuntu22.04", {
+        networks: ["monitoring"], envFiles: [],
+        mounts: [mnt("./dcgm/counters.csv", "/etc/dcgm-exporter/counters.csv", { ro: true })],
+        containers: [ctr("40-monitoring-dcgm-exporter-1", { started: T0 - 2 * DAY - HOUR })],
+      }),
+      svc("alloy", "grafana/alloy:v1.11.3", {
+        networks: ["monitoring"], envFiles: [],
+        mounts: [mnt("./alloy/config.alloy", "/etc/alloy/config.alloy", { ro: true })],
+        containers: [ctr("40-monitoring-alloy-1", { started: T0 - 2 * DAY - HOUR })],
+      }),
+    ],
+    history: [run("r-0403", "Succeeded", T0 - 2 * DAY - HOUR, 16, "3e2f1a0", "mizusaki", ["dcgm-exporter"])],
+  },
+  {
+    host: "atsui", name: "50-apps", auto: "paused", pausedBy: "dor1", pausedAt: T0 - 2 * DAY, deployed: "e4f5a6b",
+    services: [
+      svc("plex", "plexinc/pms-docker:1.42.2", {
+        ports: ["32400:32400"], networks: ["media"], envVars: ["PLEX_CLAIM", "TZ"],
+        mounts: [mnt("${PLEX_CONFIG_PATH}", "/config"), mnt("${MEDIA_PATH}", "/data", { ro: true })],
+        containers: [ctr("50-apps-plex-1", { started: T0 - 7 * DAY })],
+      }),
+      svc("ukai", "ghcr.io/dor1a/ukai:0.1.9", {
+        networks: ["media", "edge"], envVars: ["UKAI_OIDC_CLIENT_SECRET"],
+        mounts: [mnt("${UKAI_DOWNLOAD_PATH}", "/downloads")],
+        containers: [ctr("50-apps-ukai-1", {
+          health: "starting", started: T0 - 25 * SEC,
+          checks: [{ at: T0 - 5 * SEC, code: 1, out: "GET /healthz: starting" }],
+          events: [ev(T0 - 25 * SEC, "Created by sync r-0421", "good")],
+        })],
+        events: [ev(T0 - 25 * SEC, "Recreated by sync r-0421 (image changed)", "good")],
+      }),
+    ],
+    history: [
+      run("r-0421", "Succeeded", T0 - 25 * SEC, 22, "e4f5a6b", "dor1", ["ukai"]),
+      run("r-0385", "Succeeded", T0 - 7 * DAY, 14, "4a3b2c1", "mizusaki", ["plex"]),
+    ],
+  },
+];
+APPS.forEach((a) => { a.id = a.host + "/" + a.name; a.orphans = a.orphans || []; a.window = a.window || ""; a.pinned = ""; a.op = null; });
+let nextRun = 422;
+
+// ---------- Derived state ----------
+const HORDER = { Healthy: 0, Progressing: 1, Missing: 2, Degraded: 3 };
+const worst = (list) => list.reduce((w, h) => (HORDER[h] > HORDER[w] ? h : w), "Healthy");
+function ctrHealth(c) {
+  if (c.state !== "running" || c.health === "unhealthy") return "Degraded";
+  if (c.health === "starting") return "Progressing";
+  return "Healthy";
+}
+const svcHealth = (s) => (s.containers.length ? worst(s.containers.map(ctrHealth)) : "Missing");
+const appHealth = (a) => worst(a.services.map(svcHealth));
+const appSync = (a) => (a.pinned || a.services.some((s) => s.sync === "OutOfSync") ? "OutOfSync" : "Synced");
+const needsLook = (a) => appHealth(a) !== "Healthy" || appSync(a) !== "Synced";
+const autoKey = (a) => (a.auto === "on" ? "On" : a.auto === "off" ? "Off" : "Paused");
+const hostOf = (a) => HOSTS.find((h) => h.name === a.host);
+const svcByName = (a, n) => a.services.find((s) => s.name === n);
+const running = (a) => a.op && a.op.phase === "Running";
+const COLOR = {
+  Synced: "var(--done)", OutOfSync: "var(--warn)",
+  Healthy: "var(--done)", Progressing: "var(--accent)", Degraded: "var(--error)", Missing: "var(--warn)",
+  On: "var(--done)", Off: "var(--muted)", Paused: "var(--warn)",
+};
+function autoText(a) {
+  if (a.auto === "on") return a.window ? "On, " + a.window.split(" ")[0] : "On";
+  if (a.auto === "off") return "Off";
+  return "Paused";
+}
+function healthNote(a) {
+  const bad = [];
+  a.services.forEach((s) => s.containers.forEach((c) => {
+    const h = ctrHealth(c);
+    if (h === "Degraded") bad.push(s.name + ": " + c.state + (c.restarts ? ", " + c.restarts + " restarts" : "") + ", health check failing");
+    else if (h === "Progressing") bad.push(s.name + ": starting, health check not passed yet");
+  }));
+  if (bad.length) return bad.map(esc).join("<br>");
+  const n = a.services.reduce((k, s) => k + s.containers.length, 0);
+  return "All " + a.services.length + " services and " + n + " containers are healthy.";
+}
+function autoNote(a) {
+  if (a.auto === "on") return "Auto sync is on" + (a.window ? ", only " + a.window + "." : ".") + (a.services.some((s) => s.sync === "OutOfSync") && a.window ? " The next window syncs it." : "");
+  if (a.auto === "off") return "Auto sync is off for this application. Sync it by hand.";
+  if (a.pinned) return "Auto sync is off since the rollback to <code>" + a.pinned + "</code>.";
+  return "Auto sync is paused by " + esc(a.pausedBy || "dor1") + " " + ago(a.pausedAt || Date.now()) + ".";
+}
+
+// ---------- Filters ----------
+const F = { host: "", sync: "", health: "", auto: "", needs: false, q: "", view: "list" };
+function matches(a) {
+  if (F.host && a.host !== F.host) return false;
+  if (F.sync && appSync(a) !== F.sync) return false;
+  if (F.health && appHealth(a) !== F.health) return false;
+  if (F.auto && autoKey(a) !== F.auto) return false;
+  if (F.needs && !needsLook(a)) return false;
+  if (F.q) {
+    const hay = (a.id + " " + a.services.map((s) => s.name + " " + s.image).join(" ")).toLowerCase();
+    if (!hay.includes(F.q.toLowerCase())) return false;
+  }
+  return true;
+}
+
+// ---------- Sidebar ----------
+let route = { page: "home" };
+function renderSidebar() {
+  $$(".side-nav a").forEach((el) => {
+    const on = el.dataset.nav === route.page || (el.dataset.nav === "home" && route.page === "app");
+    if (on && !(route.page === "home" && F.host)) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
+  });
+  $("#side-hosts").innerHTML = "<h3>Hosts</h3>" + HOSTS.map((h) => {
+    const n = APPS.filter((a) => a.host === h.name && needsLook(a)).length;
+    const cur = (route.page === "home" && F.host === h.name) || (route.page === "app" && route.app && route.app.host === h.name);
+    return '<a href="#/?host=' + h.name + '"' + (cur ? ' aria-current="true"' : "") + '><span class="hn">' + h.name + "</span>" +
+      (n ? '<span class="count" title="' + n + (n > 1 ? " applications need" : " application needs") + ' a look">' + n + "</span>" : "") + "</a>";
+  }).join("");
+}
+
+// ---------- Home ----------
+const main = $("#main");
+function countBy(list, fn, keys) {
+  const c = {};
+  keys.forEach((k) => { c[k] = 0; });
+  list.forEach((a) => { c[fn(a)]++; });
+  return c;
+}
+function legendCard(title, key, counts) {
+  const total = Object.values(counts).reduce((x, y) => x + y, 0) || 1;
+  const bar = Object.keys(counts).filter((k) => counts[k]).map((k) => '<span style="width:' + (100 * counts[k] / total) + "%;background:" + COLOR[k] + '" title="' + k + " " + counts[k] + '"></span>').join("");
+  const legend = Object.keys(counts).map((k) =>
+    '<button type="button" data-act="legend" data-key="' + key + '" data-val="' + k + '" class="' + (F[key] === k ? "on " : "") + (counts[k] ? "" : "zero") + '"><span class="sw" style="background:' + COLOR[k] + '"></span>' + k + " <b>" + counts[k] + "</b></button>").join("");
+  return '<div class="scard"><h3>' + title + '</h3><div class="bar">' + bar + '</div><div class="legend">' + legend + "</div></div>";
+}
+function renderCards() {
+  const list = APPS.filter((a) => !F.host || a.host === F.host);
+  const svcs = list.reduce((n, a) => n + a.services.length, 0);
+  const look = list.filter(needsLook).length;
+  const hosts = new Set(list.map((a) => a.host)).size;
+  $("#cards").innerHTML =
+    '<div class="scard"><h3>Applications</h3><div class="big">' + list.length + '</div><p class="muted small">' + svcs + " services on " + hosts + (hosts > 1 ? " hosts" : " host") + "</p>" +
+    '<button type="button" class="btn' + (F.needs ? " on" : "") + '" data-act="needs">Needs a look <span class="badge ' + (look ? "bad" : "good") + '">' + look + "</span></button></div>" +
+    legendCard("Sync status", "sync", countBy(list, appSync, ["Synced", "OutOfSync"])) +
+    legendCard("Health status", "health", countBy(list, appHealth, ["Healthy", "Progressing", "Degraded", "Missing"])) +
+    legendCard("Auto sync", "auto", countBy(list, autoKey, ["On", "Off", "Paused"]));
+}
+function lastOf(a) { return a.history[0]; }
+function servicesCell(a) {
+  return a.services.length + (a.orphans.length ? ' <span class="tag warn" title="Containers of this project that Git does not have">+' + a.orphans.length + " not in Git</span>" : "");
+}
+function rowHTML(a) {
+  const last = lastOf(a), c = COMMITS[a.deployed];
+  return "<tr><td class=\"c-app\"><div class=\"name\"><a href=\"#/apps/" + a.host + "/" + a.name + "\">" + a.name + "</a></div></td>" +
+    "<td>" + stH(appHealth(a)) + "</td><td>" + (running(a) ? stS("Syncing") : stS(appSync(a))) + "</td>" +
+    "<td>" + servicesCell(a) + "</td>" +
+    "<td><code>" + a.deployed + '</code> <span class="muted small ell" title="' + esc(c.msg) + '">' + esc(c.msg) + "</span></td>" +
+    '<td class="c-auto">' + autoText(a) + "</td>" +
+    '<td class="c-last">' + ago(last.at) + '<div class="muted small">' + last.result + " by " + last.by + "</div></td></tr>";
+}
+function tileHTML(a) {
+  const h = appHealth(a), last = lastOf(a), c = COMMITS[a.deployed];
+  return '<div class="tile" style="--band:' + COLOR[h] + '"><h4><a href="#/apps/' + a.host + "/" + a.name + '">' + a.name + "</a></h4><dl>" +
+    "<dt>Status</dt><dd>" + stH(h) + " " + (running(a) ? stS("Syncing") : stS(appSync(a))) + "</dd>" +
+    "<dt>Host</dt><dd>" + a.host + "</dd><dt>Target</dt><dd>main <code>" + LATEST + "</code></dd>" +
+    "<dt>Deployed</dt><dd title=\"" + esc(c.msg) + "\"><code>" + a.deployed + "</code> " + esc(c.msg) + "</dd>" +
+    "<dt>Services</dt><dd>" + servicesCell(a) + "</dd><dt>Auto sync</dt><dd>" + autoText(a) + "</dd>" +
+    "<dt>Last sync</dt><dd>" + ago(last.at) + ", " + last.result + "</dd></dl>" +
+    '<div class="row"><button type="button" class="btn" data-act="tile-sync" data-app="' + a.id + '">' + IC.sync + 'Sync</button><button type="button" class="btn" data-act="tile-refresh" data-app="' + a.id + '">' + IC.refresh + "Refresh</button></div></div>";
+}
+function renderGroups() {
+  const shown = APPS.filter(matches);
+  let html = "";
+  HOSTS.filter((h) => !F.host || h.name === F.host).forEach((h) => {
+    const apps = shown.filter((a) => a.host === h.name);
+    const total = APPS.filter((a) => a.host === h.name).length;
+    if (!apps.length && (F.sync || F.health || F.auto || F.needs || F.q)) return;
+    const bad = APPS.some((a) => a.host === h.name && needsLook(a));
+    html += '<section class="group"><div class="group-head"><span class="dot' + (bad ? " warn" : "") + '"></span><h2>' + h.name + "</h2>" +
+      '<span class="chip" title="The agent on this host answered">agent ' + ago(h.seen) + "</span>" +
+      '<span class="chip">checkout <code>' + h.checkout + "</code></span>" +
+      (h.behind ? '<span class="chip warn">' + h.behind + " behind main</span>" : '<span class="chip">up to date</span>') +
+      '<span class="chip">Compose ' + h.compose + "</span>" +
+      '<span class="chip">' + (apps.length === total ? total + " apps" : apps.length + " of " + total + " apps") + "</span></div>";
+    if (F.view === "tiles") html += '<div class="tiles">' + apps.map(tileHTML).join("") + "</div>";
+    else html += '<div class="table-scroll"><table class="list apps-t"><thead><tr><th class="c-app">App</th><th class="c-health">Health</th><th class="c-sync">Sync</th><th class="c-svc">Services</th><th>Deployed</th><th class="c-auto">Auto sync</th><th class="c-last">Last sync</th></tr></thead><tbody>' + apps.map(rowHTML).join("") + "</tbody></table></div>";
+    html += "</section>";
+  });
+  $("#groups").innerHTML = html || '<div class="card muted">No application matches these filters.</div>';
+}
+function syncFilterControls() {
+  ["host", "sync", "health", "auto"].forEach((k) => { $("#f-" + k).value = F[k]; });
+  $("#f-needs").checked = F.needs;
+  $$("#f-view button").forEach((b) => b.classList.toggle("on", b.dataset.view === F.view));
+}
+function opts(list, cur) {
+  return '<option value="">All</option>' + list.map((v) => '<option value="' + v + '"' + (v === cur ? " selected" : "") + ">" + v + "</option>").join("");
+}
+function renderHome() {
+  const c = COMMITS[LATEST];
+  main.innerHTML =
+    '<div class="page-head"><h1 class="title">Applications</h1>' +
+    '<span class="chip" title="' + esc(c.author + ": " + c.msg) + '">Git main <code>' + LATEST + "</code> " + ago(c.at) + "</span>" +
+    '<button type="button" class="btn" data-act="refresh-all">' + IC.refresh + "Refresh apps</button></div>" +
+    '<div class="cards" id="cards"></div>' +
+    '<div class="filters" id="filters">' +
+    '<label>Host <select id="f-host" data-f="host">' + opts(HOSTS.map((h) => h.name), F.host) + "</select></label>" +
+    '<label>Sync <select id="f-sync" data-f="sync">' + opts(["Synced", "OutOfSync"], F.sync) + "</select></label>" +
+    '<label>Health <select id="f-health" data-f="health">' + opts(["Healthy", "Progressing", "Degraded", "Missing"], F.health) + "</select></label>" +
+    '<label>Auto sync <select id="f-auto" data-f="auto">' + opts(["On", "Off", "Paused"], F.auto) + "</select></label>" +
+    '<label><input type="checkbox" id="f-needs" data-f="needs"' + (F.needs ? " checked" : "") + "> Needs a look only</label>" +
+    '<span class="grow"><input type="search" id="f-q" data-f="q" placeholder="Search applications, services, images" value="' + esc(F.q) + '"></span>' +
+    '<div class="seg" id="f-view"><button type="button" data-act="view" data-view="list">List</button><button type="button" data-act="view" data-view="tiles">Tiles</button></div>' +
+    '</div><div id="groups"></div>';
+  syncFilterControls();
+  renderCards();
+  renderGroups();
+}
+function refreshHome() { renderCards(); renderGroups(); syncFilterControls(); }
+
+// ---------- Placeholder pages ----------
+function renderPlaceholder(page) {
+  const title = page === "notifications" ? "Notifications" : "Settings";
+  main.innerHTML = '<h1 class="title">' + title + '</h1><div class="card muted">' + title + " already works in the app (M5). This mockup only covers the Applications pages.</div>";
+}
+
+// ---------- Application page ----------
+let tree = null;
+function toolbarHTML(a) {
+  const busy = running(a);
+  let pause;
+  if (a.auto === "off") pause = '<button type="button" class="btn" disabled title="Set auto in .cd/mizusaki.json to turn it on">' + IC.pause + "Auto sync off</button>";
+  else if (a.auto === "on") pause = '<button type="button" class="btn" data-act="pause">' + IC.pause + "Pause auto sync</button>";
+  else pause = '<button type="button" class="btn" data-act="resume">' + IC.play + "Resume auto sync</button>";
+  return '<button type="button" class="btn" data-act="details">' + IC.details + "Details</button>" +
+    '<button type="button" class="btn" data-act="diff">' + IC.diff + "Diff</button>" +
+    '<button type="button" class="btn" data-act="sync"' + (busy ? " disabled" : "") + ">" + IC.sync + "Sync</button>" +
+    '<button type="button" class="btn' + (busy ? " on" : "") + '" data-act="syncstatus">' + IC.status + "Sync status</button>" +
+    '<button type="button" class="btn" data-act="history">' + IC.history + "History and rollback</button>" +
+    pause + '<button type="button" class="btn" data-act="refresh">' + IC.refresh + 'Refresh</button><span id="refreshed"></span>';
+}
+function renderStatusPanel(a) {
+  const h = appHealth(a), sy = appSync(a), last = lastOf(a), c = COMMITS[LATEST], lc = COMMITS[last.commit];
+  const syncMain = running(a) ? sIcon("Syncing") + "Syncing" : sIcon(sy) + sy;
+  let rev = (sy === "Synced" ? "to" : "from") + " main (<code>" + LATEST + "</code>)";
+  if (a.pinned) rev += ", deployed <code>" + a.pinned + "</code> by a rollback";
+  $("#status-panel").innerHTML =
+    '<div><h3>App health</h3><div class="main">' + hIcon(h) + h + "</div><p>" + healthNote(a) + "</p></div>" +
+    '<div><h3>Sync status</h3><div class="main">' + syncMain + "</div><p>" + rev + "</p><p>" + autoNote(a) + "</p><p><b>" + esc(c.author) + "</b>: " + esc(c.msg) + "</p></div>" +
+    '<div><h3>Last sync</h3><div class="main">' + (last.result === "Succeeded" ? sIcon("Synced") + "Sync OK" : sIcon("Failed") + "Sync failed") + "</div>" +
+    "<p>to <code>" + last.commit + "</code> " + ago(last.at) + " by " + esc(last.by) + ", <code>" + last.run + "</code></p><p>" + esc(lc.msg) + "</p>" +
+    (last.error ? '<p class="msg bad">' + esc(last.error) + "</p>" : "") + "</div>";
+}
+function renderApp(a) {
+  main.innerHTML =
+    '<p class="crumb"><a href="#/">Applications</a> / <a href="#/?host=' + a.host + '">' + a.host + "</a> / " + a.name + "</p>" +
+    '<div class="page-head"><h1 class="title">' + a.name + '</h1><span class="chip">' + a.host + '</span><span class="chip"><code>' + hostOf(a).dir + "/" + a.name + "</code></span></div>" +
+    '<div class="toolbar" id="toolbar">' + toolbarHTML(a) + "</div>" +
+    '<div class="status-panel" id="status-panel"></div>' +
+    '<div class="tree-tools">' +
+    '<div class="seg" id="tree-mode"><button type="button" class="on" data-act="mode" data-mode="tree">Tree</button><button type="button" data-act="mode" data-mode="list">List</button></div>' +
+    '<input type="search" id="tree-q" placeholder="Filter by name">' +
+    '<span class="sep"></span>' +
+    '<button type="button" class="btn" data-act="center">Center</button>' +
+    '<div class="zoom"><button type="button" data-act="zoom-out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="pct" id="zoom-pct" data-act="zoom-reset" title="Back to 100%">100%</button><button type="button" data-act="zoom-in" title="Zoom in" aria-label="Zoom in">+</button></div>' +
+    '<span class="sep"></span>' +
+    '<button type="button" class="btn" data-act="fold-all">Fold all</button>' +
+    '<button type="button" class="btn" data-act="unfold-all">Unfold all</button>' +
+    '<span class="muted small hint">Drag to move, wheel to zoom</span></div>' +
+    '<div class="tree-pane" id="pane"><div class="world" id="world"><svg class="edges" id="edges" aria-hidden="true"></svg></div></div>' +
+    '<div id="res-list" hidden></div>';
+  renderStatusPanel(a);
+  tree = makeTree(a);
+}
+function refreshApp(a) {
+  $("#toolbar").innerHTML = toolbarHTML(a);
+  renderStatusPanel(a);
+  if (tree) tree.repaint();
+  if (!$("#res-list").hidden) renderResList(a);
+}
+
+// ---------- Resource tree ----------
+const NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, DUR = 420;
+const SVGNS = "http://www.w3.org/2000/svg";
+function buildNodes(a) {
+  const root = { id: "root", kind: "stack", name: a.name, ref: a, parent: null, children: [] };
+  a.services.forEach((s) => {
+    const sn = { id: "s:" + s.name, kind: "service", name: s.name, ref: s, parent: root, children: [] };
+    s.containers.forEach((c) => sn.children.push({ id: "c:" + c.name, kind: "container", name: c.name, ref: c, parent: sn, children: [] }));
+    s.mounts.filter((m) => m.git).forEach((m) => sn.children.push({ id: "f:" + s.name + ":" + m.src, kind: /\.[a-z0-9]+$/i.test(m.src) ? "file" : "dir", name: m.src.replace(/^\.\//, ""), ref: m, svc: s, parent: sn, children: [] }));
+    root.children.push(sn);
+  });
+  a.orphans.forEach((o) => root.children.push({ id: "o:" + o.name, kind: "orphan", name: o.name, ref: o, parent: root, children: [] }));
+  return root;
+}
+function nodeState(a, n) {
+  switch (n.kind) {
+    case "stack": return { h: appHealth(a), s: running(a) ? "Syncing" : appSync(a), tags: [] };
+    case "service": {
+      const s = n.ref, tags = [];
+      if (s.sync === "OutOfSync") tags.push(["changed", "warn"]);
+      return { h: svcHealth(s), s: s.syncing ? "Syncing" : s.sync, tags };
+    }
+    case "container": {
+      const c = n.ref, tags = [[age(c.started)]];
+      if (c.restarts) tags.push(["restarts " + c.restarts, "bad"]);
+      return { h: ctrHealth(c), s: null, tags };
+    }
+    case "orphan": return { h: ctrHealth(n.ref), s: null, tags: [["not in Git", "warn"], [age(n.ref.started)]] };
+    default: {
+      const m = n.ref;
+      return { h: null, s: n.svc.syncing && m.fstate ? "Syncing" : m.fstate ? "OutOfSync" : "Synced", tags: m.fstate === "new" ? [["new in Git", "warn"]] : [] };
+    }
+  }
+}
+const KLABEL = { stack: "app", service: "svc", container: "ctr", orphan: "ctr", file: "file", dir: "dir" };
+
+function makeTree(a) {
+  const pane = $("#pane"), world = $("#world"), edges = $("#edges");
+  const root = buildNodes(a);
+  const all = [];
+  (function walk(n, d) { n.depth = d; n.folded = false; n.removed = false; all.push(n); n.children.forEach((c) => walk(c, d + 1)); })(root, 0);
+  let s = 1, tx = 24, ty = 24, animId = 0, hoverN = null, query = "";
+
+  all.forEach((n) => {
+    const el = document.createElement("div");
+    el.className = "node";
+    n.el = el;
+    if (n.children.length) {
+      n.fold = document.createElement("button");
+      n.fold.type = "button";
+      n.fold.className = "fold";
+    }
+    if (n.parent) {
+      n.edge = document.createElementNS(SVGNS, "path");
+      edges.appendChild(n.edge);
+    }
+    el.addEventListener("mouseenter", () => { if (!down) hover(n); });
+    el.addEventListener("mouseleave", () => { if (!down) hover(null); });
+    world.appendChild(el);
+    paint(n);
+  });
+
+  function paint(n) {
+    const st = nodeState(a, n);
+    let cls = "node";
+    if (n === root) cls += " root";
+    if (n.kind === "orphan") cls += " orphan";
+    if (st.h === "Progressing" && n !== root) cls += " progressing";
+    if (st.h === "Degraded" && n !== root) cls += " degraded";
+    n.el.className = cls + (n.el.classList.contains("hl") ? " hl" : "") + (n.el.classList.contains("hdim") ? " hdim" : "") + (n.el.classList.contains("fdim") ? " fdim" : "") + (n.el.classList.contains("match") ? " match" : "");
+    const icons = (st.h ? hIcon(st.h) : "") + (st.s ? sIcon(st.s) : "");
+    const tags = st.tags.map((t) => '<span class="tag' + (t[1] ? " " + t[1] : "") + '">' + esc(t[0]) + "</span>").join("");
+    n.el.title = n.name;
+    n.el.innerHTML = '<div class="kind">' + KIND[n.kind === "orphan" ? "container" : n.kind] + KLABEL[n.kind] + '</div><div class="body"><div class="nm">' + esc(n.name) + '</div><div class="meta">' + icons + tags + "</div></div>";
+    if (n.fold) {
+      const kids = n.children.filter((k) => !k.removed).length;
+      n.fold.textContent = n.folded ? "+" + kids : "−";
+      n.fold.title = n.folded ? "Unfold" : "Fold";
+      n.fold.hidden = kids === 0;
+      n.el.appendChild(n.fold);
+    }
+    if (n.edge) {
+      const flow = (n.kind === "service" && n.ref.syncing) || (n.parent.kind === "service" && n.parent.ref.syncing);
+      n.edge.classList.toggle("flow", !!flow);
+    }
+  }
+
+  const visible = (n) => { for (let p = n.parent; p; p = p.parent) if (p.folded) return false; return !n.removed; };
+  function layout() {
+    let y = 0;
+    (function walk(n) {
+      n.tx = n.depth * (NW + GX);
+      n.to = 1;
+      const kids = n.folded ? [] : n.children.filter((k) => !k.removed);
+      if (!kids.length) { n.ty = y; y += NH + GY; return; }
+      kids.forEach(walk);
+      n.ty = (kids[0].ty + kids[kids.length - 1].ty) / 2;
+    })(root);
+    all.forEach((n) => {
+      if (visible(n)) return;
+      let p = n.parent;
+      while (p.parent && !visible(p)) p = p.parent;
+      n.tx = p.tx; n.ty = p.ty; n.to = 0;
+    });
+  }
+  // Move the whole layout so that node n keeps the world position it had.
+  function keep(n, x, y) {
+    const dx = x - n.tx, dy = y - n.ty;
+    all.forEach((m) => { m.tx += dx; m.ty += dy; });
+  }
+
+  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  function animate(grow) {
+    cancelAnimationFrame(animId);
+    const t0 = performance.now();
+    all.forEach((n) => {
+      if (grow) {
+        const p = n.parent;
+        n.from = p ? { x: p.tx, y: p.ty, o: 0 } : { x: n.tx, y: n.ty, o: 0 };
+        n.delay = n.depth * 110;
+      } else {
+        n.from = n.cur ? { x: n.cur.x, y: n.cur.y, o: n.cur.o } : { x: n.tx, y: n.ty, o: 0 };
+        n.delay = 0;
+      }
+      if (!n.cur) n.cur = { x: n.from.x, y: n.from.y, o: n.from.o };
+    });
+    draw();
+    function frame(now) {
+      let busy = false;
+      all.forEach((n) => {
+        const t = clamp((now - t0 - n.delay) / DUR, 0, 1);
+        if (t < 1) busy = true;
+        const e = ease(t);
+        n.cur.x = n.from.x + (n.tx - n.from.x) * e;
+        n.cur.y = n.from.y + (n.ty - n.from.y) * e;
+        n.cur.o = n.from.o + (n.to - n.from.o) * e;
+      });
+      draw();
+      if (busy) animId = requestAnimationFrame(frame);
+    }
+    animId = requestAnimationFrame(frame);
+  }
+  function draw() {
+    all.forEach((n) => {
+      const c = n.cur;
+      n.el.style.transform = "translate(" + c.x + "px," + c.y + "px)";
+      n.el.style.opacity = c.o;
+      n.el.style.visibility = c.o < 0.02 ? "hidden" : "visible";
+      if (n.edge) {
+        const p = n.parent.cur;
+        const x1 = p.x + NW, y1 = p.y + NH / 2, x2 = c.x, y2 = c.y + NH / 2, mx = (x1 + x2) / 2;
+        n.edge.setAttribute("d", "M" + x1 + "," + y1 + " C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2);
+        n.edge.style.opacity = Math.min(c.o, p.o);
+      }
+    });
+  }
+
+  // Pan and zoom: the world moves by (tx, ty) and scales by s; the dot grid follows.
+  function apply() {
+    world.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")";
+    pane.style.backgroundSize = 20 * s + "px " + 20 * s + "px";
+    pane.style.backgroundPosition = tx + "px " + ty + "px";
+    const pct = $("#zoom-pct");
+    if (pct) pct.textContent = Math.round(s * 100) + "%";
+  }
+  function zoomAt(ns, cx, cy) {
+    ns = clamp(ns, ZMIN, ZMAX);
+    tx = cx - (cx - tx) * (ns / s);
+    ty = cy - (cy - ty) * (ns / s);
+    s = ns;
+    apply();
+  }
+  function bbox() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    all.forEach((n) => {
+      if (!n.to) return;
+      x0 = Math.min(x0, n.tx); y0 = Math.min(y0, n.ty);
+      x1 = Math.max(x1, n.tx + NW + 12); y1 = Math.max(y1, n.ty + NH);
+    });
+    return { x0, y0, w: x1 - x0, h: y1 - y0 };
+  }
+  // Center: a tree wider than the pane starts at the left with 24px, a taller one
+  // puts the root at the vertical middle.
+  function center() {
+    const b = bbox(), W = pane.clientWidth, H = pane.clientHeight;
+    tx = b.w * s + 48 > W ? 24 - b.x0 * s : (W - b.w * s) / 2 - b.x0 * s;
+    ty = b.h * s + 48 > H ? H / 2 - (root.ty + NH / 2) * s : (H - b.h * s) / 2 - b.y0 * s;
+    apply();
+  }
+
+  // Drag: past 4px it is a drag and the click that follows is ignored.
+  let down = null, dragged = false;
+  pane.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    down = { x: e.clientX, y: e.clientY, tx, ty, id: e.pointerId, moving: false };
+  });
+  pane.addEventListener("pointermove", (e) => {
+    if (!down || e.pointerId !== down.id) return;
+    const dx = e.clientX - down.x, dy = e.clientY - down.y;
+    if (!down.moving && Math.hypot(dx, dy) > 4) {
+      down.moving = true;
+      pane.classList.add("dragging");
+      try { pane.setPointerCapture(e.pointerId); } catch (err) { /* not captured */ }
+    }
+    if (down.moving) { tx = down.tx + dx; ty = down.ty + dy; apply(); }
+  });
+  function endDrag() {
+    if (!down) return;
+    if (down.moving) { dragged = true; setTimeout(() => { dragged = false; }, 0); }
+    down = null;
+    pane.classList.remove("dragging");
+  }
+  pane.addEventListener("pointerup", endDrag);
+  pane.addEventListener("pointercancel", endDrag);
+  pane.addEventListener("click", (e) => { if (dragged) { e.stopPropagation(); e.preventDefault(); } }, true);
+  pane.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const r = pane.getBoundingClientRect();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    zoomAt(s * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  world.addEventListener("click", (e) => {
+    const el = e.target.closest(".node");
+    if (!el) return;
+    const n = all.find((m) => m.el === el);
+    if (!n) return;
+    if (e.target.closest(".fold")) { toggle(n); return; }
+    openNode(a, n);
+  });
+
+  function toggle(n) {
+    const x = n.tx, y = n.ty;
+    n.folded = !n.folded;
+    layout();
+    keep(n, x, y);
+    all.forEach(paint);
+    animate(false);
+    hover(null);
+  }
+  function foldAll(fold) {
+    const x = root.tx, y = root.ty;
+    all.forEach((n) => { if (n !== root && n.children.length) n.folded = fold; });
+    layout();
+    keep(root, x, y);
+    all.forEach(paint);
+    animate(false);
+  }
+
+  // Hover lights the branch: ancestors and descendants stay, the rest dims.
+  function hover(n) {
+    hoverN = n;
+    const on = new Set();
+    if (n) {
+      for (let p = n; p; p = p.parent) on.add(p);
+      (function down2(m) { m.children.forEach((k) => { on.add(k); down2(k); }); })(n);
+    }
+    all.forEach((m) => {
+      m.el.classList.toggle("hdim", !!n && !on.has(m));
+      m.el.classList.toggle("hl", !!n && on.has(m) && m !== n);
+      if (m.edge) {
+        const lit = !!n && on.has(m) && on.has(m.parent);
+        m.edge.classList.toggle("hl", lit);
+        m.edge.classList.toggle("dim", !!n && !lit);
+      }
+    });
+  }
+  function filter(q) {
+    query = q.trim().toLowerCase();
+    all.forEach((m) => {
+      const hit = !!query && m.name.toLowerCase().includes(query);
+      m.el.classList.toggle("match", hit);
+      m.el.classList.toggle("fdim", !!query && !hit);
+    });
+  }
+
+  layout();
+  all.forEach((n) => { n.cur = null; });
+  center();
+  animate(true);
+
+  return {
+    nodes: all,
+    repaint() { all.forEach(paint); if (hoverN) hover(hoverN); },
+    // Orphans that a prune removed leave the tree.
+    prune() {
+      all.forEach((n) => { if (n.kind === "orphan" && !a.orphans.includes(n.ref)) n.removed = true; });
+      const x = root.tx, y = root.ty;
+      layout();
+      keep(root, x, y);
+      all.forEach(paint);
+      animate(false);
+    },
+    center, foldAll,
+    zoom(f) { zoomAt(s * f, pane.clientWidth / 2, pane.clientHeight / 2); },
+    zoomReset() { zoomAt(1, pane.clientWidth / 2, pane.clientHeight / 2); },
+    filter,
+    find(id) { return all.find((n) => n.id === id); },
+  };
+}
+
+function renderResList(a) {
+  const rows = [];
+  (function walk(n, d) {
+    if (n.removed) return;
+    const st = nodeState(a, n);
+    rows.push("<tr data-node=\"" + esc(n.id) + "\" style=\"cursor:pointer\"><td><span class=\"indent\" style=\"width:" + d * 18 + "px\"></span><code>" + KLABEL[n.kind] + "</code></td><td><div class=\"name\">" + esc(n.name) + "</div></td><td>" + (st.h ? stH(st.h) : '<span class="muted">-</span>') + "</td><td>" + (st.s ? stS(st.s) : '<span class="muted">-</span>') + "</td><td>" + st.tags.map((t) => '<span class="tag' + (t[1] ? " " + t[1] : "") + '">' + esc(t[0]) + "</span>").join(" ") + "</td></tr>");
+    n.children.forEach((k) => walk(k, d + 1));
+  })(tree.nodes[0], 0);
+  $("#res-list").innerHTML = '<table class="list res-list"><thead><tr><th>Kind</th><th>Name</th><th>Health</th><th>Sync</th><th>Tags</th></tr></thead><tbody>' + rows.join("") + "</tbody></table>";
+}
+
+// ---------- Drawers ----------
+const drawer = $("#drawer"), backdrop = $("#backdrop");
+let drawerState = null, drawerTimer = 0;
+// The drawer slides in from the right only when it was closed; opening another
+// node while it is open swaps the content in place.
+function openDrawer(kindLabel, title, tabs, live) {
+  const wasOpen = drawer.classList.contains("open");
+  clearTimeout(drawerTimer);
+  drawer.hidden = false;
+  backdrop.hidden = false;
+  drawer.innerHTML = '<div class="drawer-head"><div style="flex:1;min-width:0"><div class="kindlabel">' + kindLabel + "</div><h2>" + title + '</h2></div><button type="button" class="icon-btn" data-act="close" aria-label="Close" title="Close">' + IC.close + "</button></div>" +
+    (tabs.length > 1 ? '<div class="drawer-tabs">' + tabs.map((t, i) => '<button type="button" data-tab="' + i + '">' + t.name + "</button>").join("") + "</div>" : "") +
+    '<div class="drawer-body" id="dbody"></div>';
+  let cur = 0;
+  function show(i) {
+    cur = i;
+    $$(".drawer-tabs button", drawer).forEach((b) => b.classList.toggle("on", +b.dataset.tab === i));
+    const body = $("#dbody");
+    const top = body.scrollTop;
+    body.innerHTML = tabs[i].html();
+    if (tabs[i].after) tabs[i].after(body);
+    body.scrollTop = top;
+  }
+  const bar = $(".drawer-tabs", drawer);
+  if (bar) bar.addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) { $("#dbody").scrollTop = 0; show(+b.dataset.tab); } });
+  show(0);
+  drawerState = { live: !!live, refresh: () => show(cur) };
+  if (!wasOpen) {
+    void drawer.offsetWidth; // start the slide from the closed position
+    drawer.classList.add("open");
+    backdrop.classList.add("open");
+  }
+}
+// Slides out first, then hides and empties the drawer.
+function closeDrawer() {
+  drawer.classList.remove("open");
+  backdrop.classList.remove("open");
+  drawerState = null;
+  clearTimeout(drawerTimer);
+  drawerTimer = setTimeout(() => {
+    drawer.hidden = true;
+    backdrop.hidden = true;
+    drawer.innerHTML = "";
+  }, 280);
+}
+function eventsHTML(list) {
+  if (!list || !list.length) return '<p class="muted">No events.</p>';
+  return '<ul class="events">' + list.slice().sort((x, y) => y.at - x.at).map((e) => '<li class="' + e.tone + '"><span class="bar-l"></span><span>' + esc(e.text) + '</span><span class="when">' + ago(e.at) + "</span></li>").join("") + "</ul>";
+}
+function codes(list, none) { return list.length ? list.map((v) => "<code>" + esc(v) + "</code>").join(" ") : '<span class="muted">' + (none || "none") + "</span>"; }
+const RULES_YML = [
+  "groups:",
+  "  - name: disk",
+  "    rules:",
+  "      - alert: DiskAlmostFull",
+  "        expr: (1 - node_filesystem_avail_bytes / node_filesystem_size_bytes) > 0.9",
+  "        for: 10m",
+  "        labels:",
+  "          severity: warning",
+  "        annotations:",
+  "          summary: \"{{ $labels.instance }} {{ $labels.mountpoint }} is over 90% full\"",
+];
+function fileDiffHTML(m) {
+  if (m.fstate !== "new") return "";
+  const name = m.src.replace(/^\.\//, "");
+  return '<div class="diff"><div class="diff-head"><code>' + esc(name) + '</code> <span class="badge warn">new in Git</span> <span class="muted small">checkout <code>9f8e7d6</code> → main <code>' + LATEST + "</code></span></div><pre>" +
+    '<span class="hunk">@@ -0,0 +1,' + RULES_YML.length + " @@</span>" + RULES_YML.map((l) => '<span class="add">+' + esc(l) + "</span>").join("") + "</pre></div>";
+}
+function svcDiffHTML(s) {
+  const d = s.mounts.map(fileDiffHTML).join("");
+  return d || '<p class="muted">No difference: the compose file and the mounted files of <code>' + esc(s.name) + "</code> match Git.</p>";
+}
+function desiredYAML(s) {
+  const L = [s.name + ":", "  image: " + s.image, "  restart: unless-stopped"];
+  if (s.envFiles.length) { L.push("  env_file:"); s.envFiles.forEach((f) => L.push("    - " + f)); }
+  if (s.ports.length) { L.push("  ports:"); s.ports.forEach((p) => L.push('    - "' + p + '"')); }
+  if (s.mounts.length) { L.push("  volumes:"); s.mounts.forEach((m) => L.push("    - " + m.src + ":" + m.dst + (m.ro ? ":ro" : ""))); }
+  if (s.networks.length) { L.push("  networks:"); s.networks.forEach((n) => L.push("    - " + n)); }
+  return L.join("\n");
+}
+function svcSummaryHTML(a, s) {
+  return '<table class="list facts"><tbody>' +
+    '<tr><th scope="row">Sync</th><td>' + stS(s.syncing ? "Syncing" : s.sync) + (s.reason ? '<div class="muted small">' + esc(s.reason) + "</div>" : "") + "</td></tr>" +
+    '<tr><th scope="row">Health</th><td>' + stH(svcHealth(s)) + "</td></tr>" +
+    '<tr><th scope="row">Image</th><td><code>' + esc(s.image) + "</code></td></tr>" +
+    '<tr><th scope="row">Env files</th><td>' + codes(s.envFiles) + "</td></tr>" +
+    '<tr><th scope="row">Variables</th><td>' + codes(s.envVars) + '<div class="muted small">Names only. The values stay on the host.</div></td></tr>' +
+    '<tr><th scope="row">Ports</th><td>' + codes(s.ports) + "</td></tr>" +
+    '<tr><th scope="row">Networks</th><td>' + codes(s.networks) + "</td></tr>" +
+    "</tbody></table>" +
+    '<h3 class="section-title">Mounts</h3>' +
+    '<table class="list"><thead><tr><th>Source as written in Git</th><th>In the container</th><th>Mode</th><th>From</th></tr></thead><tbody>' +
+    (s.mounts.map((m) => "<tr><td><code>" + esc(m.src) + "</code></td><td><code>" + esc(m.dst) + "</code></td><td>" + (m.ro ? "ro" : "rw") + "</td><td>" + (m.git ? "Git" : "host") + (m.fstate === "new" ? ' <span class="tag warn">new in Git</span>' : "") + "</td></tr>").join("") ||
+      '<tr><td colspan="4" class="muted">No mounts.</td></tr>') + "</tbody></table>";
+}
+function svcLiveHTML(a, s) {
+  const git = fakeHex(a.id + s.name + "git", 12);
+  const live = fakeHex(a.id + s.name + "git", 12);
+  const files = s.mounts.filter((m) => m.git);
+  return '<table class="list facts"><tbody>' +
+    '<tr><th scope="row">config-hash label</th><td><code>' + live + "</code> live<br><code>" + git + '</code> from Git <span class="badge good">same</span><div class="muted small">The label <code>com.docker.compose.config-hash</code> on the container against the hash of the service in Git.</div></td></tr>' +
+    '<tr><th scope="row">Containers</th><td>' + s.containers.map((c) => "<code>" + esc(c.name) + "</code> " + esc(c.state)).join("<br>") + "</td></tr>" +
+    "</tbody></table>" +
+    '<h3 class="section-title">Mounted files from Git</h3>' +
+    '<table class="list"><thead><tr><th>File</th><th>In Git (main)</th><th>On the host</th><th>State</th></tr></thead><tbody>' +
+    (files.map((m) => "<tr><td><code>" + esc(m.src.replace(/^\.\//, "")) + "</code></td><td>" + (m.fstate === "new" ? "added in <code>" + LATEST + "</code>" : "present") + "</td><td>" + (m.fstate === "new" ? "missing (checkout at <code>" + hostOf(a).checkout + "</code>)" : "same as Git") + "</td><td>" + stS(m.fstate ? "OutOfSync" : "Synced") + "</td></tr>").join("") ||
+      '<tr><td colspan="4" class="muted">This service mounts no file from Git.</td></tr>') + "</tbody></table>";
+}
+function ctrSummaryHTML(c) {
+  const checks = c.checks ? c.checks : c.health === "none" ? null : [{ at: Date.now() - 12 * SEC, code: 0, out: "ok" }, { at: Date.now() - 42 * SEC, code: 0, out: "ok" }, { at: Date.now() - 72 * SEC, code: 0, out: "ok" }];
+  return '<table class="list facts"><tbody>' +
+    '<tr><th scope="row">State</th><td>' + esc(c.state) + "</td></tr>" +
+    '<tr><th scope="row">Health</th><td>' + stH(ctrHealth(c)) + ' <span class="muted small">' + (c.health === "none" ? "no health check" : esc(c.health)) + "</span></td></tr>" +
+    '<tr><th scope="row">Restarts</th><td>' + c.restarts + "</td></tr>" +
+    '<tr><th scope="row">Image</th><td><code>' + esc(c.image || "") + '</code></td></tr>' +
+    '<tr><th scope="row">Digest</th><td><code>sha256:' + fakeHex(c.name, 64) + "</code></td></tr>" +
+    '<tr><th scope="row">Started</th><td>' + ago(c.started) + "</td></tr>" +
+    "</tbody></table>" +
+    (checks ? '<h3 class="section-title">Last 3 health checks</h3><table class="list"><thead><tr><th>When</th><th>Exit</th><th>Output</th></tr></thead><tbody>' +
+      checks.slice(0, 3).map((k) => "<tr><td>" + ago(k.at) + "</td><td>" + (k.code ? '<span class="badge bad">' + k.code + "</span>" : '<span class="badge good">0</span>') + "</td><td><code>" + esc(k.out) + "</code></td></tr>").join("") + "</tbody></table>" : "");
+}
+function openNode(a, n) {
+  if (n.kind === "stack") { openDetails(a); return; }
+  if (n.kind === "service") {
+    const s = n.ref;
+    openDrawer("Service", esc(s.name), [
+      { name: "Summary", html: () => svcSummaryHTML(a, s) },
+      { name: "Events", html: () => eventsHTML(s.events) },
+      { name: "Desired", html: () => '<p class="muted small">The service as written in Git at main <code>' + LATEST + "</code>. Variables stay as <code>&#36;{...}</code>.</p><pre class=\"code\">" + esc(desiredYAML(s)) + "</pre>" },
+      { name: "Live", html: () => svcLiveHTML(a, s) },
+      { name: "Diff", html: () => svcDiffHTML(s) },
+    ], true);
+    return;
+  }
+  if (n.kind === "container" || n.kind === "orphan") {
+    const c = n.ref;
+    if (!c.image) c.image = n.parent.kind === "service" ? n.parent.ref.image : "";
+    const pre = n.kind === "orphan" ? '<div class="note">Not in Git. This container belongs to the Compose project of <code>' + a.name + "</code> but no service in Git makes it. A sync with Prune removes it.</div>" : "";
+    openDrawer(n.kind === "orphan" ? "Container not in Git" : "Container", esc(c.name), [
+      { name: "Summary", html: () => pre + ctrSummaryHTML(c) },
+      { name: "Events", html: () => eventsHTML(c.events) },
+    ], true);
+    return;
+  }
+  const m = n.ref;
+  openDrawer(n.kind === "dir" ? "Directory from Git" : "File from Git", esc(n.name), [
+    { name: "Summary", html: () => '<table class="list facts"><tbody>' +
+      '<tr><th scope="row">Path in Git</th><td><code>' + esc(m.src) + "</code></td></tr>" +
+      '<tr><th scope="row">Mounted by</th><td><code>' + esc(n.svc.name) + "</code> at <code>" + esc(m.dst) + "</code> (" + (m.ro ? "ro" : "rw") + ")</td></tr>" +
+      '<tr><th scope="row">Sync</th><td>' + stS(m.fstate ? "OutOfSync" : "Synced") + (m.fstate === "new" ? '<div class="muted small">Added in main <code>' + LATEST + "</code>. The checkout on " + a.host + " is at <code>" + hostOf(a).checkout + "</code>, so the service does not have it yet. A sync recreates <code>" + esc(n.svc.name) + "</code>.</div>" : "") + "</td></tr>" +
+      "</tbody></table>" },
+    { name: "Diff", html: () => fileDiffHTML(m) || '<p class="muted">No difference from Git.</p>' },
+  ], true);
+}
+function openDetails(a) {
+  const h = hostOf(a);
+  openDrawer("Application", a.id, [{ name: "Details", html: () => '<table class="list facts"><tbody>' +
+    '<tr><th scope="row">Host</th><td>' + a.host + " (agent " + ago(h.seen) + ", Compose " + h.compose + ")</td></tr>" +
+    '<tr><th scope="row">Directory</th><td><code>' + h.dir + "/" + a.name + "</code></td></tr>" +
+    '<tr><th scope="row">Git</th><td>follows <code>main</code>, at <code>' + LATEST + "</code>; checkout at <code>" + h.checkout + "</code>" + (h.behind ? ", " + h.behind + " behind" : "") + "</td></tr>" +
+    '<tr><th scope="row">Deployed</th><td><code>' + a.deployed + "</code> " + esc(COMMITS[a.deployed].msg) + "</td></tr>" +
+    '<tr><th scope="row">Auto sync</th><td>' + autoText(a) + '<div class="muted small">' + autoNote(a) + "</div></td></tr>" +
+    '<tr><th scope="row">Prune</th><td>off <span class="muted small">(set <code>prune</code> in <code>.cd/mizusaki.json</code>, or tick Prune for one sync)</span></td></tr>' +
+    '<tr><th scope="row">Sync window</th><td>' + (a.window ? "<code>" + a.window + "</code>" : '<span class="muted">any time</span>') + "</td></tr>" +
+    '<tr><th scope="row">Env file</th><td><code>.env</code> in the directory</td></tr>' +
+    '<tr><th scope="row">Services</th><td>' + codes(a.services.map((s) => s.name)) + "</td></tr>" +
+    (a.orphans.length ? '<tr><th scope="row">Not in Git</th><td>' + codes(a.orphans.map((o) => o.name)) + "</td></tr>" : "") +
+    "</tbody></table>" }], true);
+}
+function openDiff(a) {
+  const outs = a.services.filter((s) => s.sync === "OutOfSync");
+  openDrawer("Diff", a.id + ": Git main against the host", [{ name: "Diff", html: () =>
+    (outs.length ? outs.map((s) => '<h3 class="section-title">' + esc(s.name) + "</h3>" + svcDiffHTML(s)).join("") : '<p class="muted">Git main <code>' + LATEST + "</code> and the host match for every service.</p>") +
+    (a.orphans.length ? '<h3 class="section-title">Not in Git</h3><p class="small">' + codes(a.orphans.map((o) => o.name)) + " runs on the host but no service in Git makes it. Sync with Prune removes it.</p>" : "") }], true);
+}
+
+// ---------- Sync ----------
+const STEPS = [
+  "Lock the host",
+  "Fetch origin",
+  "Read .cd/mizusaki.json",
+  "Check the checkout (branch, commit, edits, owner)",
+  "Fast-forward to " + LATEST,
+  "docker compose up -d",
+  "Recreate services whose mounted files changed",
+  "Wait for health",
+];
+function openSync(a) {
+  const outs = a.services.filter((s) => s.sync === "OutOfSync").map((s) => s.name);
+  const pick = new Set(outs.length ? outs : a.services.map((s) => s.name));
+  const c = COMMITS[LATEST];
+  let notice;
+  if (a.auto === "on" && a.window) notice = '<div class="note info">Auto sync runs only in <code>' + a.window + "</code>. A sync by hand runs now.</div>";
+  else if (a.auto === "paused") notice = '<div class="note info">Auto sync is paused for this application. A sync by hand still runs.</div>';
+  else if (a.auto === "off") notice = '<div class="note info">Auto sync is off for this application.</div>';
+  else notice = '<div class="note info">Auto sync is on. It would sync this on its next look anyway.</div>';
+  openDrawer("Sync", a.id, [{
+    name: "Sync",
+    html: () => '<h3 class="section-title">Revision</h3>' +
+      '<div class="card">main at <code>' + LATEST + "</code> <b>" + esc(c.author) + "</b>: " + esc(c.msg) + '<div class="muted small">To put back an older commit, use History and rollback.</div></div>' +
+      '<h3 class="section-title">Options</h3>' +
+      '<label class="opt"><input type="checkbox" id="o-prune"><span><b>Prune</b> (this sync only)<span class="muted small">Removes containers of this application that Git no longer makes' + (a.orphans.length ? ": " + a.orphans.map((o) => "<code>" + esc(o.name) + "</code>").join(", ") : ". There are none now") + ".</span></span></label>" +
+      '<label class="opt"><input type="checkbox" id="o-dry"><span><b>Dry run</b><span class="muted small">Changes nothing and shows the diff.</span></span></label>' +
+      '<label class="opt"><input type="checkbox" id="o-force"><span><b>Force recreate</b><span class="muted small">Recreates the chosen services even when nothing changed.</span></span></label>' +
+      '<h3 class="section-title">Services</h3>' +
+      '<div class="seg"><button type="button" data-pick="all">All</button><button type="button" data-pick="out">Out of sync</button><button type="button" data-pick="none">None</button></div>' +
+      '<div class="pick">' + a.services.map((s) => '<label><input type="checkbox" data-svc="' + esc(s.name) + '"' + (pick.has(s.name) ? " checked" : "") + "> " + esc(s.name) + stS(s.sync) + "</label>").join("") + "</div>" +
+      notice + '<button type="button" class="button primary" id="do-sync">Synchronize</button>',
+    after: (body) => {
+      body.addEventListener("click", (e) => {
+        const p = e.target.closest("[data-pick]");
+        if (p) {
+          $$("[data-svc]", body).forEach((cb) => {
+            const s = svcByName(a, cb.dataset.svc);
+            cb.checked = p.dataset.pick === "all" || (p.dataset.pick === "out" && s.sync === "OutOfSync");
+          });
+        }
+        if (e.target.id === "do-sync") {
+          const chosen = $$("[data-svc]", body).filter((cb) => cb.checked).map((cb) => cb.dataset.svc);
+          startSync(a, { prune: $("#o-prune").checked, dry: $("#o-dry").checked, force: $("#o-force").checked, services: chosen, to: LATEST });
+        }
+      });
+    },
+  }]);
+}
+function startSync(a, o) {
+  const h = hostOf(a);
+  const op = { run: "r-" + String(nextRun++).padStart(4, "0"), phase: "Running", step: 0, from: a.deployed, to: o.to, by: "dor1", started: Date.now(), ended: 0, opts: o, results: [] };
+  a.op = op;
+  o.services.forEach((n) => { svcByName(a, n).syncing = true; });
+  openSyncStatus(a);
+  refreshViews();
+  const timer = setInterval(() => {
+    op.step++;
+    const last = o.dry ? 4 : STEPS.length;
+    if (op.step >= last) {
+      clearInterval(timer);
+      finishSync(a, op, h);
+    }
+    refreshViews();
+  }, 800);
+}
+function finishSync(a, op, h) {
+  const o = op.opts;
+  op.ended = Date.now();
+  op.phase = "Succeeded";
+  a.services.forEach((s) => {
+    if (!s.syncing) return;
+    s.syncing = false;
+    if (o.dry) { op.results.push([s.name, s.sync === "OutOfSync" ? "Would recreate" : "Unchanged", "", "dry run"]); return; }
+    const changed = s.sync === "OutOfSync" || o.force || !!o.rollback;
+    s.sync = "Synced";
+    s.reason = "";
+    s.mounts.forEach((m) => { m.fstate = ""; });
+    if (changed) {
+      s.containers.forEach((c) => {
+        c.state = "running"; c.health = c.health === "none" ? "none" : "healthy"; c.restarts = 0; c.started = Date.now(); c.checks = null;
+        c.events.push(ev(Date.now(), "Created by sync " + op.run, "good"));
+      });
+      s.events.push(ev(Date.now(), "Recreated by sync " + op.run, "good"));
+    }
+    op.results.push([s.name, changed ? "Recreated" : "Unchanged", "Healthy", ""]);
+  });
+  if (o.prune && !o.dry) {
+    a.orphans.forEach((x) => op.results.push([x.name, "Removed", "", "not in Git"]));
+    a.orphans = [];
+    if (tree) tree.prune();
+  }
+  if (!o.dry) {
+    if (o.rollback) { a.pinned = o.to; } else { a.pinned = ""; h.checkout = LATEST; h.behind = 0; }
+    a.deployed = o.to;
+    a.history.unshift(run(op.run, "Succeeded", Date.now(), Math.round((op.ended - op.started) / SEC), o.to, "dor1", op.results.filter((r) => r[1] === "Recreated").map((r) => r[0])));
+  }
+}
+function openSyncStatus(a) {
+  openDrawer("Sync status", a.id, [{ name: "Sync status", html: () => syncStatusHTML(a) }], true);
+}
+function syncStatusHTML(a) {
+  let op = a.op;
+  if (!op) {
+    const l = lastOf(a);
+    op = { run: l.run, phase: l.result, step: l.result === "Succeeded" ? STEPS.length : STEPS.length - 1, from: "", to: l.commit, by: l.by, started: l.at - l.dur, ended: l.at, opts: {}, results: l.recreated.map((n) => [n, "Recreated", l.result === "Succeeded" ? "Healthy" : "Degraded", ""]), error: l.error };
+  }
+  const o = op.opts, done = op.phase !== "Running";
+  const options = [o.prune && "Prune", o.dry && "Dry run", o.force && "Force recreate", o.rollback && "Rollback"].filter(Boolean).join(", ") || "none";
+  const lastStep = o.dry ? 4 : STEPS.length;
+  const steps = STEPS.map((t, i) => {
+    if (i === 4) t = o.rollback ? "Check out " + op.to + " for the rollback" : "Fast-forward to " + op.to;
+    let cls = "", mark;
+    if (i >= lastStep) { cls = "skipped"; mark = IC.pending; }
+    else if (i < op.step || (done && op.phase === "Succeeded")) mark = IC.check;
+    else if (i === op.step && !done) mark = sIcon("Syncing");
+    else if (done && op.phase !== "Succeeded" && i === lastStep - 1) mark = sIcon("Failed");
+    else { cls = "pending"; mark = IC.pending; }
+    return '<li class="' + cls + '"><span class="mark">' + mark + "</span>" + esc(t) + "</li>";
+  }).join("");
+  const phase = op.phase === "Running" ? '<span class="badge busy">Running</span>' : op.phase === "Succeeded" ? '<span class="badge good">Succeeded</span>' : '<span class="badge bad">' + esc(op.phase) + "</span>";
+  const rows = op.results.length ? op.results.map((r) => "<tr><td><code>" + esc(r[0]) + "</code></td><td>" + esc(r[1]) + "</td><td>" + (r[2] ? stH(r[2]) : '<span class="muted">-</span>') + '</td><td class="muted small">' + esc(r[3]) + "</td></tr>").join("") :
+    (op.opts.services || []).map((n) => "<tr><td><code>" + esc(n) + '</code></td><td class="muted">waiting</td><td>' + stS("Syncing") + "</td><td></td></tr>").join("");
+  return '<table class="list facts"><tbody>' +
+    '<tr><th scope="row">Operation</th><td>Sync <code>' + op.run + "</code></td></tr>" +
+    '<tr><th scope="row">Phase</th><td>' + phase + (o.dry && done ? ' <span class="muted small">dry run: nothing changed</span>' : "") + "</td></tr>" +
+    '<tr><th scope="row">Revision</th><td>' + (op.from ? "<code>" + op.from + "</code> → " : "") + "<code>" + op.to + "</code></td></tr>" +
+    '<tr><th scope="row">Initiated by</th><td>' + esc(op.by) + (op.by === "mizusaki" ? " (auto sync)" : " (by hand)") + "</td></tr>" +
+    '<tr><th scope="row">Options</th><td>' + options + "</td></tr>" +
+    '<tr><th scope="row">Duration</th><td>' + dur((op.ended || Date.now()) - op.started) + (done ? ", ended " + ago(op.ended) : "") + "</td></tr>" +
+    "</tbody></table>" +
+    (op.error ? '<p class="msg bad" style="margin-top:12px">' + esc(op.error) + "</p>" : "") +
+    '<h3 class="section-title">Steps</h3><ol class="steps">' + steps + "</ol>" +
+    '<h3 class="section-title">Services</h3><table class="list"><thead><tr><th>Service</th><th>Result</th><th>Health after</th><th>Note</th></tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">No service was chosen.</td></tr>') + "</tbody></table>" +
+    (o.dry && done ? '<p style="margin-top:12px"><button type="button" class="btn" data-act="diff">' + IC.diff + "Show the diff</button></p>" : "");
+}
+
+// ---------- History and rollback ----------
+function openHistory(a) {
+  let confirmFor = "";
+  openDrawer("History and rollback", a.id, [{
+    name: "History",
+    html: () => a.history.map((h) => {
+      const c = COMMITS[h.commit];
+      let act = "";
+      if (h.commit === a.deployed) act = '<span class="badge good">deployed now</span>';
+      else if (h.result === "Succeeded" && !running(a)) {
+        act = confirmFor === h.run ?
+          '<div class="note confirm">Deploying <code>' + h.commit + "</code> turns off auto sync for this application (R19), so it stays on this commit until you sync main again or turn auto sync back on." +
+          '<div style="margin-top:8px;display:flex;gap:8px"><button type="button" class="button primary" data-deploy="' + h.run + '">Deploy ' + h.commit + '</button><button type="button" class="btn" data-cancel="1">Cancel</button></div></div>' :
+          '<button type="button" class="btn" data-ask="' + h.run + '">' + IC.history + "Deploy this</button>";
+      }
+      return '<div class="hist"><div class="hist-head">' + (h.result === "Succeeded" ? '<span class="badge good">Succeeded</span>' : '<span class="badge bad">Failed</span>') +
+        " <code>" + h.run + '</code><span class="muted small">' + dur(h.dur) + '</span><span class="muted small when">' + ago(h.at) + " by " + esc(h.by) + (h.by === "mizusaki" ? " (auto)" : "") + "</span></div>" +
+        "<div><code>" + h.commit + "</code> <b>" + esc(c.author) + "</b>: " + esc(c.msg) + "</div>" +
+        '<div class="muted small">Recreated: ' + (h.recreated.length ? h.recreated.map(esc).join(", ") : "nothing") + "</div>" +
+        (h.error ? '<p class="msg bad small">' + esc(h.error) + "</p>" : "") +
+        (act ? '<div style="margin-top:8px">' + act + "</div>" : "") + "</div>";
+    }).join(""),
+    after: (body) => {
+      body.addEventListener("click", (e) => {
+        const ask = e.target.closest("[data-ask]"), dep = e.target.closest("[data-deploy]"), no = e.target.closest("[data-cancel]");
+        if (ask) { confirmFor = ask.dataset.ask; drawerState.refresh(); }
+        if (no) { confirmFor = ""; drawerState.refresh(); }
+        if (dep) {
+          const h = a.history.find((x) => x.run === dep.dataset.deploy);
+          if (a.auto !== "off") { a.auto = "paused"; a.pausedBy = "dor1"; a.pausedAt = Date.now(); }
+          a.pinned = h.commit;
+          startSync(a, { services: a.services.map((s) => s.name), to: h.commit, rollback: true });
+        }
+      });
+    },
+  }]);
+}
+
+// ---------- Refresh everything that is on screen ----------
+function refreshViews() {
+  renderSidebar();
+  if (route.page === "home") refreshHome();
+  else if (route.page === "app" && route.app) refreshApp(route.app);
+  if (drawerState && drawerState.live) drawerState.refresh();
+}
+
+// ---------- Routing ----------
+let pendingSync = "";
+function parseRoute() {
+  const h = location.hash.replace(/^#/, "") || "/";
+  const m = h.match(/^\/apps\/([^/?]+)\/([^/?]+)/);
+  if (m) return { page: "app", app: APPS.find((a) => a.host === decodeURIComponent(m[1]) && a.name === decodeURIComponent(m[2])) };
+  if (h.indexOf("/notifications") === 0) return { page: "notifications" };
+  if (h.indexOf("/settings") === 0) return { page: "settings" };
+  return { page: "home", host: new URLSearchParams(h.split("?")[1] || "").get("host") || "" };
+}
+function go() {
+  closeDrawer();
+  route = parseRoute();
+  tree = null;
+  if (route.page === "home") { F.host = route.host; renderHome(); }
+  else if (route.page === "app" && route.app) {
+    renderApp(route.app);
+    if (pendingSync === route.app.id) openSync(route.app);
+  } else if (route.page === "app") main.innerHTML = '<div class="card">No such application. <a href="#/">Back to Applications</a></div>';
+  else renderPlaceholder(route.page);
+  pendingSync = "";
+  renderSidebar();
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", go);
+
+// ---------- Events ----------
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b || b.disabled) return;
+  const a = route.page === "app" ? route.app : null;
+  switch (b.dataset.act) {
+    case "close": closeDrawer(); break;
+    case "needs": F.needs = !F.needs; refreshHome(); break;
+    case "legend": {
+      const k = b.dataset.key, v = b.dataset.val;
+      F[k] = F[k] === v ? "" : v;
+      refreshHome();
+      break;
+    }
+    case "view": F.view = b.dataset.view; refreshHome(); break;
+    case "refresh-all": HOSTS.forEach((h) => { h.seen = Date.now(); }); refreshViews(); break;
+    case "tile-sync": pendingSync = b.dataset.app; location.hash = "#/apps/" + b.dataset.app; break;
+    case "tile-refresh": { const t = APPS.find((x) => x.id === b.dataset.app); hostOf(t).seen = Date.now(); refreshViews(); break; }
+    case "details": openDetails(a); break;
+    case "diff": openDiff(a); break;
+    case "sync": openSync(a); break;
+    case "syncstatus": openSyncStatus(a); break;
+    case "history": openHistory(a); break;
+    case "pause": a.auto = "paused"; a.pausedBy = "dor1"; a.pausedAt = Date.now(); refreshViews(); break;
+    case "resume": a.auto = "on"; refreshViews(); break;
+    case "refresh": {
+      hostOf(a).seen = Date.now();
+      refreshViews();
+      const r = $("#refreshed");
+      if (r) { r.innerHTML = '<span class="chip busy">refreshed</span>'; setTimeout(() => { if ($("#refreshed")) $("#refreshed").innerHTML = ""; }, 1500); }
+      break;
+    }
+    case "mode": {
+      const list = b.dataset.mode === "list";
+      $$("#tree-mode button").forEach((x) => x.classList.toggle("on", x === b));
+      $("#pane").hidden = list;
+      $("#res-list").hidden = !list;
+      if (list) renderResList(a);
+      break;
+    }
+    case "center": if (tree) tree.center(); break;
+    case "zoom-in": if (tree) tree.zoom(1.2); break;
+    case "zoom-out": if (tree) tree.zoom(1 / 1.2); break;
+    case "zoom-reset": if (tree) tree.zoomReset(); break;
+    case "fold-all": if (tree) tree.foldAll(true); break;
+    case "unfold-all": if (tree) tree.foldAll(false); break;
+  }
+});
+document.addEventListener("click", (e) => {
+  const row = e.target.closest("#res-list tr[data-node]");
+  if (row && tree && route.app) openNode(route.app, tree.find(row.dataset.node));
+});
+backdrop.addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && drawerState) closeDrawer(); });
+document.addEventListener("change", (e) => {
+  const f = e.target.dataset && e.target.dataset.f;
+  if (!f || f === "q") return;
+  F[f] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  refreshHome();
+  renderSidebar();
+});
+document.addEventListener("input", (e) => {
+  if (e.target.id === "f-q") { F.q = e.target.value; renderGroups(); }
+  if (e.target.id === "tree-q" && tree) tree.filter(e.target.value);
+});
+
+// ---------- Light and dark, like mode.js ----------
+(function () {
+  const KEY = "mizusaki-mockup-mode";
+  const root = document.documentElement;
+  const media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  const system = () => (media && media.matches ? "dark" : "light");
+  const current = () => root.getAttribute("data-mode") || system();
+  $("#mode-toggle").addEventListener("click", () => {
+    const next = current() === "dark" ? "light" : "dark";
+    const keep = next !== system();
+    if (keep) root.setAttribute("data-mode", next); else root.removeAttribute("data-mode");
+    try { if (keep) localStorage.setItem(KEY, next); else localStorage.removeItem(KEY); } catch (err) { /* storage off */ }
+  });
+})();
+
+// ---------- Live updates ----------
+// ukai finishes starting 7 seconds after the page opens.
+setTimeout(() => {
+  const ukai = svcByName(APPS.find((x) => x.id === "atsui/50-apps"), "ukai");
+  const c = ukai.containers[0];
+  c.health = "healthy";
+  c.checks = [{ at: Date.now(), code: 0, out: "ok" }].concat(c.checks || []);
+  c.events.push(ev(Date.now(), "Health check passed, now healthy", "good"));
+  ukai.events.push(ev(Date.now(), "Turned healthy", "good"));
+  refreshViews();
+}, 7000);
+// Ages and "ago" texts move on their own.
+setInterval(() => { if (!drawerState || !drawerState.live) refreshViews(); else { renderSidebar(); if (route.page === "home") refreshHome(); else if (route.app) refreshApp(route.app); } }, 10000);
+
+go();
+})();
+</script>
+</body>
+</html>

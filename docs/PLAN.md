@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. M6, the release candidate on real hosts, is next. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. Next is the web UI in the shape of Argo CD (U1 to U4), then M6, the release candidate on real hosts. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -30,7 +30,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R2 | The Git repository that already holds the Compose files is the GitOps repository, as it is. It is not split or renamed. mizusaki's own settings go in one directory in it (for example `.cd/`) |
 | R3 | An application is one stack on one host. An application set makes them from the `<host>/<stack>` directories. Stacks deploy in the order of their tier numbers, like sync waves |
 | R4 | Desired state: `docker compose config --hash` plus a hash of the contents of the mounted files Git tracks (`git ls-files` under each bind-mount source). Files an app writes into its own config directory (homepage's logs) and the host `.env` stay out; the `.env` values already reach `config --hash`. Live state: the `com.docker.compose.config-hash` label and the state of the containers. An application is Synced or OutOfSync, and Unknown when its desired state cannot be worked out. Until the agent records what it deployed (M3), a tracked file written after the container started stands in for the hash of the mounted files. The label `mizusaki.files: ignore` leaves them out for a service that reads them again by itself |
-| R5 | Health: a container's health check when it has one. Without one, a container that keeps running for 2 minutes with no restart is Healthy, one that keeps restarting or exits non-zero is Degraded, one with `restart: no` or `on-failure` that exited 0 is Completed, and a missing one is Missing. A missing one whose service says `restart: no` or `on-failure` is Completed too, since the wrapper removes init containers that are done. Chosen services can add an HTTP or TCP check with a label |
+| R5 | Health: a container's health check when it has one. Without one, a container that keeps running for 2 minutes with no restart is Healthy, one that keeps restarting or exits non-zero is Degraded, one with `restart: no` or `on-failure` that exited 0 is Completed, and a missing one is Missing. A missing one whose service says `restart: no` or `on-failure` is Completed too, since the wrapper removes init containers that are done |
 | R6 | Manual and automatic sync, self-heal, prune, a history of deploys, and rollback. Prune is off by default |
 | R7 | One server and one agent per Docker host, as in hikifune. The agent keeps the clone and runs Compose, since the sources of bind mounts have to be on that host |
 | R8 | The server keeps no state of its own. Applications, projects, options and sync windows live in Git; the deploy history and paused applications live with the agents; status is worked out on each request. A second server can run next to the first |
@@ -84,6 +84,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | -- | -- |
 | Canary and blue-green deployments | Out of scope for a few hosts |
 | Deploying from a copy of the repository other than the host's checkout | Breaks R1 |
+| HTTP and TCP checks that mizusaki runs from a label | A service that needs one gets a Compose health check, which R5 already reads |
 
 ## What the hash depends on
 
@@ -132,7 +133,7 @@ Done when:
 2. Integration tests change the Compose file, an env file, the host `.env` and a mounted file, and remove, stop, break and crash containers, and find the right status each time.
 3. Running it leaves the containers and the checkout as they were.
 
-Left for later: the HTTP and TCP checks of R5 (M4, where they help to judge whether an automatic sync worked), and a mounted file that a pull deletes (M3, with the recorded hash).
+Left for later: a mounted file that a pull deletes (M3, with the recorded hash).
 
 ### M2. Server and web UI, read only
 
@@ -205,6 +206,17 @@ Done when:
 8. Notifications lists each host's messages with what became of each, for a host without a webhook as well, and after its agent restarts.
 9. Settings shows each agent's settings and what `.cd/mizusaki.json` matches on its host, and no token, secret, session key or webhook address.
 
+### U1 to U4. A web UI in the shape of Argo CD
+
+Before M6, the web UI takes the shape of Argo CD's screens, since that shape is what was wanted (see Why). Each screen starts from Argo CD's UI source (`argo-cd/ui`) and its documentation. `docs/mockup/ui.html` shows the target with made-up data; open it in a browser.
+
+- U1. The application page: a status panel, the resource tree and a panel for the node picked in it. The agent sends the author and message of each commit (protocol 5).
+- U2. The Sync panel with its options, and the status of a sync step by step.
+- U3. The application list: a summary on top, then a filter row and the applications by host. Tiles are an option.
+- U4. More in History, and a switch between Korean and English, as in ukai.
+
+Logs stay out (R35), and the home page is the application list.
+
 ### M6. Release candidate
 
 - One low-risk stack on one host first, then the rest of that host, then the other hosts.
@@ -220,7 +232,7 @@ Done when:
 | 5 | How the server and the agents talk | Decided: the server dials each agent with a token per agent (R20) |
 | 6 | How a person signs in to the first server | Decided: OpenID Connect inside the app, set with `MIZUSAKI_AUTH` (R21) |
 | 7 | Where and in what form an agent keeps its deploy history | Decided: JSON files in the agent's data directory (R22) |
-| 8 | "Done when" for M2 to M6 | Decided: each is written when its milestone starts |
+| 8 | "Done when" for M2 to M6, and for U1 to U4 | Decided: each is written when its milestone starts |
 
 ## Logo
 
