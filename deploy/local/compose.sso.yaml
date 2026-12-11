@@ -1,0 +1,65 @@
+# `make local-sso`: the local setup with sign-in through an authentik of its
+# own, at http://127.0.0.1:9000. The server shares the provider's network, so
+# it reaches the issuer at the same address the browser does. Every value here
+# is for this setup only.
+
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.11
+  environment: &authentik-env
+    AUTHENTIK_SECRET_KEY: local-authentik-secret-key-0123456789abcdef0123456789
+    AUTHENTIK_WEB__BASE_URL: http://127.0.0.1:9000
+    AUTHENTIK_POSTGRESQL__HOST: idp-db
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: local-authentik-db
+    AUTHENTIK_BOOTSTRAP_PASSWORD: local-admin-password
+    AUTHENTIK_BOOTSTRAP_EMAIL: admin@example.com
+    AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+  volumes:
+    - ./sso:/blueprints/mizusaki:ro
+  depends_on:
+    idp-db:
+      condition: service_healthy
+
+services:
+  idp-db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: authentik
+      POSTGRES_DB: authentik
+      POSTGRES_PASSWORD: local-authentik-db
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "authentik", "-d", "authentik"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  idp:
+    <<: *authentik
+    command: server
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:7787:7787"
+    healthcheck:
+      test: ["CMD", "ak", "healthcheck"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+
+  idp-worker:
+    <<: *authentik
+    command: worker
+
+  server:
+    network_mode: service:idp
+    ports: !reset []
+    environment:
+      MIZUSAKI_AUTH: oidc
+      MIZUSAKI_PUBLIC_URL: http://127.0.0.1:7787
+      MIZUSAKI_OIDC_ISSUER: http://127.0.0.1:9000/application/o/mizusaki/
+      MIZUSAKI_OIDC_CLIENT_ID: mizusaki
+      MIZUSAKI_OIDC_CLIENT_SECRET: local-mizusaki-client-secret-0123456789abcdef
+      MIZUSAKI_SESSION_KEY: local-session-key-0123456789abcdef0123456789
+    depends_on:
+      idp:
+        condition: service_healthy

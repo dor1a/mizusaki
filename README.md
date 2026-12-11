@@ -62,6 +62,7 @@ To try it on one machine, with two throwaway Docker hosts that run inside contai
 
 ```sh
 make local                # then open http://127.0.0.1:7787; Notifications shows what Discord gets
+make local-sso            # the same with sign-in through a local authentik: ann may, bob may not
 make local-alpha-change   # a change to a stack of alpha arrives in Git
 make local-alpha-pull     # someone pulls it on alpha
 make local-alpha-up       # someone brings the stacks up

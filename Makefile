@@ -51,7 +51,12 @@ e2e-down:
 
 LOCAL     = docker compose -f deploy/local/compose.yaml
 
-.PHONY: local local-down
+.PHONY: local local-sso local-down
+
+# The same with sign-in through a local authentik (deploy/local/compose.sso.yaml):
+# ann may sign in, bob is turned away. Its admin UI is at http://127.0.0.1:9000.
+local-sso: LOCAL = docker compose -f deploy/local/compose.yaml -f deploy/local/compose.sso.yaml
+local-sso: local
 
 # The whole thing on one machine, at http://127.0.0.1:7787: two throwaway
 # Docker hosts, their agents and the server (deploy/local). To follow a change
@@ -82,6 +87,7 @@ local: local-down
 	$(LOCAL) exec -T beta /local/try.sh orphan
 	$(LOCAL) up -d --wait
 	@echo "open http://127.0.0.1:7787; Notifications shows what Discord would get"
+	@case "$(LOCAL)" in *compose.sso.yaml*) echo "sign in as ann (local-ann-password); bob (local-bob-password) is turned away";; esac
 
 local-alpha-%:
 	@$(LOCAL) exec -T alpha /local/try.sh $*
