@@ -244,7 +244,7 @@ select, input[type="search"] { font: inherit; font-size: 13.5px; padding: 5px 8p
 .zoom .pct { min-width: 56px; font-size: 13px; color: var(--muted); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 
 /* v3: the pane is shorter than v2's calc(100vh - 380px) with 520px at least. */
-.tree-pane { position: relative; height: calc(100vh - 470px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tree-pane { position: relative; height: min(calc(100vh - 470px), 560px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .tree-pane.dragging { cursor: grabbing; }
 .tree-pane.dragging .node { cursor: grabbing; }
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
