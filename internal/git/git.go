@@ -44,6 +44,12 @@ func (r *Repo) git(ctx context.Context, args ...string) (string, error) {
 	return command(ctx, r.Run, r.Dir, args...)
 }
 
+// Commits returns the author, time and subject of each of ids that the
+// checkout has, by ID. One it does not have is left out.
+func (r *Repo) Commits(ctx context.Context, ids []string) map[string]Commit {
+	return commits(ctx, r.git, ids)
+}
+
 func command(ctx context.Context, run run.Func, dir string, args ...string) (string, error) {
 	// The clone may belong to another user than the agent's. Without the
 	// optional locks, git status leaves the index alone. Nothing is there to

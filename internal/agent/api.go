@@ -251,6 +251,8 @@ func (s *API) Handler() http.Handler {
 	api.HandleFunc("GET "+protocol.PathHistory, s.history)
 	api.HandleFunc("POST "+protocol.PathPause, s.pause)
 	api.HandleFunc("GET "+protocol.PathService, s.service)
+	api.HandleFunc("GET "+protocol.PathMounts, s.mounts)
+	api.HandleFunc("GET "+protocol.PathContainer, s.containerAnswer)
 	api.HandleFunc("GET "+protocol.PathMessages, s.messages)
 	api.HandleFunc("GET "+protocol.PathSettings, s.settingsAnswer)
 	mux := http.NewServeMux()

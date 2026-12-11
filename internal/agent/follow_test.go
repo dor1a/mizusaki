@@ -26,9 +26,11 @@ import (
 type follower struct {
 	t               *testing.T
 	upstream, clone string
-	binds           map[string][]string // of each stack, under the host's directory
-	written         map[string][]string // the binds as the files have them, when not as in binds
-	gone            map[string]bool     // stacks whose container was removed by hand
+	binds           map[string][]string    // of each stack, under the host's directory
+	written         map[string][]string    // the binds as the files have them, when not as in binds
+	gone            map[string]bool        // stacks whose container was removed by hand
+	targets         map[string][]string    // the targets of the binds as the files have them, when not /m0, /m1, ...
+	started         map[string][]time.Time // when the containers of a stack started, when not one an hour from now
 	api             *API
 }
 
@@ -37,7 +39,7 @@ func newFollower(t *testing.T) *follower {
 		t.Skip("no git")
 	}
 	f := &follower{t: t, upstream: filepath.Join(t.TempDir(), "upstream"), clone: filepath.Join(t.TempDir(), "clone"),
-		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}}
+		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}, targets: map[string][]string{}, started: map[string][]time.Time{}}
 	f.git(t.TempDir(), "init", "-q", "-b", "main", f.upstream)
 	f.commit(f.upstream, map[string]string{"h1/10-edge/docker-compose.yml": "a\n", "h1/50-apps/docker-compose.yml": "a\n", "h1/shared/x": "a\n"})
 	if err := os.Symlink("shared", filepath.Join(f.upstream, "h1/link")); err != nil {
@@ -100,13 +102,23 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 	case args[0] == "inspect":
 		var list []string
 		for _, st := range stacks {
-			// One container asked for after --, or all.
-			if f.gone[st] || slices.Contains(args, "--") && args[len(args)-1] != st {
-				continue
+			times := f.started[st]
+			if len(times) == 0 {
+				times = []time.Time{time.Now().Add(time.Hour)}
 			}
-			list = append(list, fmt.Sprintf(`{"ID":%q,"Name":"/x","State":{"Status":"running","StartedAt":%q,"Health":{"Status":"healthy"}},"Config":{"Labels":{"com.docker.compose.project":%q,
-				"com.docker.compose.service":"web","com.docker.compose.config-hash":"h","com.docker.compose.project.working_dir":%q,"com.docker.compose.version":"5.7.1"}}}`,
-				st, time.Now().Add(time.Hour).Format(time.RFC3339), st, filepath.Join(f.clone, "h1", st)))
+			for i, at := range times {
+				id := st
+				if i > 0 {
+					id = fmt.Sprintf("%s-%d", st, i+1)
+				}
+				// One container asked for after --, or all.
+				if f.gone[st] || slices.Contains(args, "--") && args[len(args)-1] != id {
+					continue
+				}
+				list = append(list, fmt.Sprintf(`{"ID":%q,"Name":"/x","State":{"Status":"running","StartedAt":%q,"Health":{"Status":"healthy"}},"Config":{"Labels":{"com.docker.compose.project":%q,
+				"com.docker.compose.service":"web","com.docker.compose.config-hash":"h","com.docker.compose.project.working_dir":%q,"com.docker.compose.version":"5.7.1","com.docker.compose.container-number":"%d"}}}`,
+					id, at.Format(time.RFC3339), st, filepath.Join(f.clone, "h1", st), i+1))
+			}
 		}
 		out = "[" + strings.Join(list, ",") + "]"
 	case slices.Contains(args, "--hash"):
@@ -119,7 +131,11 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 		}
 		var binds []string
 		for i, b := range list {
-			binds = append(binds, fmt.Sprintf(`{"type":"bind","source":%q,"target":"/m%d"}`, filepath.Join(dir, b), i))
+			target := fmt.Sprintf("/m%d", i)
+			if t := f.targets[name]; i < len(t) && slices.Contains(args, "--no-interpolate") {
+				target = t[i]
+			}
+			binds = append(binds, fmt.Sprintf(`{"type":"bind","source":%q,"target":%q}`, filepath.Join(dir, b), target))
 		}
 		out = fmt.Sprintf(`{"name":%q,"services":{"web":{"restart":"always","volumes":[%s]}}}`, name, strings.Join(binds, ","))
 	}
@@ -152,8 +168,13 @@ func TestFollowLink(t *testing.T) {
 	}
 	f.commit(f.upstream, map[string]string{"h1/shared/x": "b\n"})
 	f.api.fetch(context.Background())
-	if _, pending := f.report(); pending != "50-apps: h1/shared/x" {
+	r, pending := f.report()
+	if pending != "50-apps: h1/shared/x" {
 		t.Errorf("what a mounted link leads to changed: %q", pending)
+	}
+	// The commit Git has and the checkout's are described.
+	if tip, own := r.Commits[r.Source.Commit], r.Commits[r.Checkout.Commit]; len(r.Commits) != 2 || tip.Subject != "change" || tip.Author != "t" || own.ID != r.Checkout.Commit {
+		t.Errorf("commits %+v", r.Commits)
 	}
 }
 
@@ -189,6 +210,21 @@ func TestFollowValueInBind(t *testing.T) {
 	f.api.Handler().ServeHTTP(rec, req)
 	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, "secretvalue") || !strings.Contains(body, "deploy/fixed/y") {
 		t.Errorf("the diff: %d %s", rec.Code, body)
+	}
+
+	// The mounts go as written, with counts.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/stacks/50-apps/mounts", nil)
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 32))
+	req.Header.Set(protocol.VersionHeader, protocol.Version)
+	f.api.Handler().ServeHTTP(rec, req)
+	var mounts protocol.Mounts
+	if err := json.Unmarshal(rec.Body.Bytes(), &mounts); err != nil || rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "secretvalue") {
+		t.Fatalf("the mounts: %d %s, %v", rec.Code, rec.Body, err)
+	}
+	if web := mounts["web"]; len(web) != 2 || !strings.Contains(web[0].Source, "${TOKEN}") || !strings.HasSuffix(web[1].Source, "deploy/fixed") ||
+		web[1].Tracked != 1 || !web[1].Dir {
+		t.Errorf("the mounts: %+v", mounts)
 	}
 }
 
@@ -267,5 +303,75 @@ func TestCatchUp(t *testing.T) {
 	}
 	if r, _ := f.report(); r.Source.Err != "" || r.Source.Commit != r.Checkout.Commit {
 		t.Errorf("after it: %+v", r.Source)
+	}
+}
+
+// get asks the agent's API for path and decodes the answer into out.
+func (f *follower) get(path string, out any) int {
+	f.t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 32))
+	req.Header.Set(protocol.VersionHeader, protocol.Version)
+	f.api.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK {
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			f.t.Fatalf("%s: %v", path, err)
+		}
+	}
+	return rec.Code
+}
+
+// TestReview1Agent holds what the first cross-verification of U1 found in
+// the agent.
+func TestReview1Agent(t *testing.T) {
+	f := newFollower(t)
+	f.binds["50-apps"] = []string{"shared"}
+
+	// 3: a bind whose target a variable picks is still counted.
+	f.targets["50-apps"] = []string{"${TARGET}"}
+	var m protocol.Mounts
+	if f.get("/api/v1/stacks/50-apps/mounts", &m); len(m["web"]) != 1 || m["web"][0].Target != "${TARGET}" || m["web"][0].Tracked != 1 {
+		t.Errorf("3: %+v", m)
+	}
+	f.targets["50-apps"] = nil
+
+	// 4: a file changed since the older of two running containers started.
+	f.started["50-apps"] = []time.Time{time.Now().Add(-2 * time.Hour), time.Now().Add(time.Hour)}
+	m = nil
+	if f.get("/api/v1/stacks/50-apps/mounts", &m); len(m["web"]) != 1 || m["web"][0].Changed != 1 {
+		t.Errorf("4: %+v", m)
+	}
+
+	// 13: the containers of a service go with their numbers.
+	var sv protocol.Service
+	if f.get("/api/v1/stacks/50-apps/services/web", &sv); len(sv.Containers) != 2 || sv.Containers[0].Number == 0 || sv.Containers[1].Number == 0 {
+		t.Errorf("13: %+v", sv.Containers)
+	}
+
+	// 14: one container of a stack by its short ID, and none of another stack.
+	var c protocol.Container
+	if code := f.get("/api/v1/stacks/50-apps/containers/50-apps-2", &c); code != http.StatusOK || c.ID != "50-apps-2" || c.Number != 2 || c.State != "running" || len(c.Events) == 0 {
+		t.Errorf("14: %d %+v", code, c)
+	}
+	if code := f.get("/api/v1/stacks/50-apps/containers/10-edge", &c); code != http.StatusNotFound {
+		t.Errorf("14: a container of another stack: %d", code)
+	}
+}
+
+// TestReview2Agent holds what the second cross-verification of U1 found in
+// the agent.
+func TestReview2Agent(t *testing.T) {
+	f := newFollower(t)
+	f.commit(f.upstream, map[string]string{"h1/new.yml": "a\n"})
+	f.git(f.clone, "pull", "-q")
+	// 18: two binds land on one target; Compose keeps the one a variable
+	// picks. The written one with a plain target is not the one mounted.
+	f.written["50-apps"] = []string{"old.yml", "new.yml"}
+	f.targets["50-apps"] = []string{"/m0", "${TARGET}"}
+	f.binds["50-apps"] = []string{"new.yml"}
+	var m protocol.Mounts
+	if f.get("/api/v1/stacks/50-apps/mounts", &m); len(m["web"]) != 2 || m["web"][0].Tracked != -1 || m["web"][1].Tracked != 1 {
+		t.Errorf("18: %+v", m)
 	}
 }

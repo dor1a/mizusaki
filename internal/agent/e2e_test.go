@@ -370,12 +370,13 @@ func TestE2EStatus(t *testing.T) {
 
 	h.sh("docker compose -f ./50-apps/docker-compose.yml --profile batch up -d batch")
 	if st := h.check("a service of another profile", false, initDone); len(st.Orphans) > 0 {
-		t.Errorf("orphans %q", st.Orphans)
+		t.Errorf("orphans %+v", st.Orphans)
 	}
 	h.replace("  batch:", "  other:")
 	id := strings.TrimSpace(h.sh("docker ps --all --quiet --filter name=50-apps-batch-1"))
-	if st := h.check("a service taken out", false, initDone); !slices.Equal(st.Orphans, []status.Orphan{{ID: id, Service: "batch"}}) {
-		t.Errorf("orphans %q, want the container %s", st.Orphans, id)
+	if st := h.check("a service taken out", false, initDone); len(st.Orphans) != 1 || st.Orphans[0].ID != id || st.Orphans[0].Service != "batch" ||
+		st.Orphans[0].Container.ID != id || st.Orphans[0].Container.State != "exited" {
+		t.Errorf("orphans %+v, want the container %s", st.Orphans, id)
 	}
 }
 

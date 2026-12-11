@@ -211,11 +211,21 @@ Done when:
 Before M6, the web UI takes the shape of Argo CD's screens, since that shape is what was wanted (see Why). Each screen starts from Argo CD's UI source (`argo-cd/ui`) and its documentation. `docs/mockup/ui.html` shows the target with made-up data; open it in a browser.
 
 - U1. The application page: a status panel, the resource tree and a panel for the node picked in it. The agent sends the author and message of each commit (protocol 5).
-- U2. The Sync panel with its options, and the status of a sync step by step.
+- U2. The Sync panel with its options, and the status of a sync step by step. The node panel gets what Git has, what runs and the diff between them.
 - U3. The application list: a summary on top, then a filter row and the applications by host. Tiles are an option.
 - U4. More in History, and a switch between Korean and English, as in ukai.
 
 Logs stay out (R35), and the home page is the application list.
+
+U1 is done when:
+
+1. In `make local`, an application's page shows three panels: its health, with what is not healthy; its sync status, with the commit Git has, its author and message, and whether it syncs on its own; and its last sync, with the result, the commit and its message, and who asked.
+2. The resource tree shows the application, its services, their containers, the files from Git they mount and the containers of no service. Each node shows its health and sync as icons where it has them, a file having no health and a container of no service no sync, and a container its age and restarts.
+3. The tree grows from the application when the page opens. It folds and unfolds node by node and all at once, filters by name, moves by dragging and zooms from 100% to 200% with the wheel and buttons. A reload every 10 seconds keeps its place, zoom and folds.
+4. A click on a node opens a panel from the right: for a service and a container what R35 lists, as Summary and Events, and for a file its mount. The address keeps the node, so a reload opens the panel again.
+5. A list view shows the services as a table.
+6. An agent of protocol 4 is refused with the message to run the same release of both.
+7. No panel and no node holds a value from an `.env` file: paths stay as written and containers go by service and number.
 
 ### M6. Release candidate
 

@@ -316,7 +316,37 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 			st.Err = "history: " + err.Error()
 		}
 	}
+	r.Commits = a.commits(ctx, r)
 	return r, ctx.Err()
+}
+
+// commits describes the commits a report names. The copy of Git has the
+// branch's, and the checkout the host's own.
+func (a *Agent) commits(ctx context.Context, r protocol.Report) map[string]git.Commit {
+	ids := []string{r.Checkout.Commit}
+	if r.Source != nil {
+		ids = append(ids, r.Source.Commit)
+	}
+	for _, st := range r.Stacks {
+		if st.Last != nil {
+			ids = append(ids, st.Last.To)
+		}
+	}
+	found := map[string]git.Commit{}
+	if a.source != nil {
+		found = a.source.Commits(ctx, ids)
+	}
+	var rest []string
+	for _, id := range ids {
+		if _, ok := found[id]; !ok {
+			rest = append(rest, id)
+		}
+	}
+	maps.Copy(found, a.repo.Commits(ctx, rest))
+	if len(found) == 0 {
+		return nil
+	}
+	return found
 }
 
 // one works out the state of one stack in the checkout as it is, for a sync.

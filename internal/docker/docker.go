@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,9 @@ import (
 type Container struct {
 	ID, Name         string
 	Project, Service string
+	// Number is the one Compose gave it among the containers of its service,
+	// 0 when it gave none.
+	Number int
 	// Hash, WorkingDir and ComposeVersion are what Compose noted when it made
 	// the container: the hash of its configuration, the directory of the
 	// Compose file, and its own version.
@@ -92,6 +96,7 @@ func parse(data []byte) ([]Container, error) {
 			State: r.State.Status, RestartPolicy: r.HostConfig.RestartPolicy.Name, RestartCount: r.RestartCount,
 			ExitCode: r.State.ExitCode, StartedAt: r.State.StartedAt,
 		}
+		ct.Number, _ = strconv.Atoi(label("container-number"))
 		// Docker says "none" for a health check that is turned off.
 		if h := r.State.Health; h != nil && h.Status != "none" {
 			ct.Health = h.Status

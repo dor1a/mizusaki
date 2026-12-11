@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,24 +31,33 @@ func report() protocol.Report {
 		Stacks: []status.Stack{
 			{Name: "10-edge", Sync: status.Synced, Health: status.Healthy, Manual: true, Services: []status.Service{
 				{Name: "proxy", Sync: status.Synced, Health: status.Healthy},
-				{Name: "init", Sync: status.Synced, Health: status.Completed, Why: []string{"finished and removed"}},
+				{Name: "init", Sync: status.Synced, Health: status.Completed, Why: []string{"finished and removed"},
+					Containers: []status.Container{{ID: "dddddddddddd", Number: 1, State: "exited", Health: status.Completed, Started: now.Add(-time.Hour)}}},
 			}},
 			{Name: "50-apps", Sync: status.OutOfSync, Health: status.Degraded,
 				Auto: true, Prune: true,
 				Services: []status.Service{
-					{Name: "a", Sync: status.OutOfSync, Health: status.Healthy, Why: []string{"configuration differs"}},
+					{Name: "a", Sync: status.OutOfSync, Health: status.Healthy, Why: []string{"configuration differs"},
+						Containers: []status.Container{{ID: "aaaaaaaaaaaa", Number: 1, State: "running", Sync: status.OutOfSync, Health: status.Healthy, Started: now.Add(-4 * 24 * time.Hour)}}},
 					{Name: "b", Sync: status.Synced, Health: status.Degraded, Why: []string{"its health check fails"}},
-					{Name: "c", Sync: status.Synced, Health: status.Progressing, Why: []string{"up for 3s"}},
+					{Name: "c", Sync: status.Synced, Health: status.Progressing, Why: []string{"up for 3s"},
+						Containers: []status.Container{{ID: "cccccccccccc", State: "running", Health: status.Progressing, Restarts: 2, Started: now.Add(-3 * time.Second)}}},
 				},
-				Orphans: []status.Orphan{{ID: "0123456789ab", Service: "former"}},
-				Last:    &history.Run{ID: "r2", Stack: "50-apps", Result: history.Failed, Err: "`docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1"},
+				Orphans: []status.Orphan{{ID: "0123456789ab", Service: "former",
+					Container: status.Container{ID: "0123456789ab", Number: 1, State: "running", Health: status.Healthy, Started: now.Add(-2 * time.Hour)}}},
+				Last: &history.Run{ID: "r2", Stack: "50-apps", User: "Ann", To: "bbbbbbbbbb", Started: now.Add(-time.Hour), Finished: now.Add(-59 * time.Minute),
+					Result: history.Failed, Err: "`docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1"},
 				Pending: &git.Pending{Files: []string{"h/50-apps/x"}, Commits: []git.Commit{{ID: "cccccccccc", Author: "Ann", Time: now, Subject: "feat: <b>x</b>"}}}},
 			{Name: "60-new", Sync: status.OutOfSync, Health: status.Missing, New: true, Pending: &git.Pending{Files: []string{"h/60-new/docker-compose.yml"}},
 				Auto: true, Paused: &history.Pause{User: "Ann", At: now.Add(-time.Hour)}},
 			{Name: "70-odd", Sync: status.Unknown, Err: "no value for HOST"},
 		},
+		Commits: map[string]git.Commit{"bbbbbbbbbb": {ID: "bbbbbbbbbb", Author: "Bob", Time: now.Add(-2 * time.Hour), Subject: "fix: <i>y</i>"}},
 	}
 }
+
+// edit changes the report the fake agent sends, when a test sets it.
+var edit func(*protocol.Report)
 
 var fakeDiff = protocol.Diff{From: "aaaaaaaaaa", To: "bbbbbbbbbb", Text: diffText, Elsewhere: 2}
 
@@ -76,12 +87,24 @@ var (
 
 // pages serves a host that answers, up, and one that does not, down.
 func pages(t *testing.T, a *auth.Auth) http.Handler {
-	asked, paused = nil, nil
+	asked, paused, edit = nil, nil, nil
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(protocol.VersionHeader, protocol.Version)
 		switch r.Method + " " + r.URL.Path {
 		case "GET " + protocol.PathStatus:
-			json.NewEncoder(w).Encode(report())
+			r := report()
+			if edit != nil {
+				edit(&r)
+			}
+			json.NewEncoder(w).Encode(r)
+		case "GET /api/v1/stacks/50-apps/containers/0123456789ab":
+			json.NewEncoder(w).Encode(protocol.Container{ID: "0123456789abcdef", Number: 1, State: "exited", ExitCode: 3, Restarts: 1, StartedAt: now.Add(-2 * time.Hour),
+				FinishedAt: now.Add(-time.Hour), Image: "sha256:9999888877776666", Events: []protocol.Event{{Time: now.Add(-time.Hour), Action: "die"}}})
+		case "GET /api/v1/stacks/50-apps/mounts":
+			json.NewEncoder(w).Encode(protocol.Mounts{
+				"a": {{Type: "bind", Source: "./conf", Target: "/etc/a", Tracked: 3, Changed: 1, Dir: true}, {Type: "volume", Source: "data", Target: "/d", Tracked: -1, Changed: -1}},
+				"b": {{Type: "bind", Source: "./b.yml", Target: "/b.yml", ReadOnly: true, Tracked: 1, Changed: 0}, {Type: "bind", Source: "/srv/b", Target: "/srv", Tracked: 0, Changed: 0}},
+			})
 		case "GET /api/v1/stacks/50-apps/diff":
 			json.NewEncoder(w).Encode(fakeDiff)
 		case "GET /api/v1/stacks/50-apps/services/web":
@@ -90,7 +113,7 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 				EnvFiles:  []protocol.EnvFile{{Path: "./.env", Host: true, Optional: true}, {Path: "../.env.web", Missing: true}},
 				Variables: []string{"TAG", "TOKEN"}, Environment: []string{"PLAIN"}, Ports: []string{"${PORT}:80"}, Networks: []string{"front"},
 				Mounts: []protocol.Mount{{Type: "bind", Source: "../deploy/${TOKEN}", Target: "/x", Tracked: 2, Changed: 1}, {Type: "volume", Source: "data", Target: "/d", Tracked: -1, Changed: -1}},
-				Containers: []protocol.Container{{ID: "0123456789abcdef", State: "exited", ExitCode: 137, OOMKilled: true, Restarts: 2, StartedAt: now.Add(-time.Hour),
+				Containers: []protocol.Container{{ID: "0123456789abcdef", Number: 2, State: "exited", ExitCode: 137, OOMKilled: true, Restarts: 2, StartedAt: now.Add(-time.Hour),
 					FinishedAt: now.Add(-time.Minute), Health: "unhealthy", Image: "sha256:fedcba9876543210", Digest: "sha256:aaaabbbbccccdddd",
 					Checks: []protocol.Check{{Start: now.Add(-2 * time.Minute), End: now.Add(-2*time.Minute + 1500*time.Millisecond), ExitCode: 1}},
 					Events: []protocol.Event{{Time: now.Add(-time.Minute), Action: "die", ExitCode: &code}, {Time: now.Add(-3 * time.Minute), Action: "health_status: unhealthy"}}}}})
@@ -174,13 +197,36 @@ func TestPages(t *testing.T) {
 			"new in Git, not on the host yet", "no value for HOST"}, []string{"finished and removed", "<html"}},
 		{"/hosts/down", 200, []string{"the agent cannot be reached"}, []string{"applications", "checkout"}},
 		{"/hosts/nope", 404, []string{"no host of that name"}, nil},
-		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`, `<p class="crumb"><a href="/?host=up">`}, nil},
+		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`, `<a href="/?host=up">up</a>`, `data-base="/apps/up/50-apps"`,
+			`id="tree-pane"`, `id="drawer"`, "/static/tree.js?v=v1"}, nil},
+		{"/", 200, nil, []string{"tree.js"}},
 		{"/apps/nope/50-apps", 404, nil, nil},
-		{"/apps/up/50-apps/status", 200, []string{"up for 3s", "former", "0123456789ab", "feat: &lt;b&gt;x&lt;/b&gt;", "Ann", `href="/apps/up/50-apps/services/a"`}, []string{"<b>x"}},
+		{"/apps/up/50-apps/status", 200, []string{"up for 3s", "former", "0123456789ab", "feat: &lt;b&gt;x&lt;/b&gt;", "Ann", `data-node="svc/a"`,
+			// The status panel: what is not healthy, the commit Git has and the last sync.
+			"<b>b</b>: Degraded, its health check fails", "from main (<code>bbbbbbb</code>)", "Automatic sync is on", "Prune is on.",
+			"<b>Bob</b>: fix: &lt;i&gt;y&lt;/i&gt;", "Sync failed", "to <code>bbbbbbb</code>", "asked by Ann", "<code>r2</code>",
+			// The tree, out of band.
+			`id="tree-src" hidden hx-swap-oob="true"`, `data-key="app" data-parent=""`, `data-key="svc/a" data-parent="app"`,
+			`data-key="ctr/a/aaaaaaaaaaaa" data-parent="svc/a" data-name="a-1"`, `data-name="cccccccccccc"`, ">2 restarts<", ">4d<",
+			`data-key="file/a//etc/a" data-parent="svc/a" data-name="conf"`, ">3 files<", ">1 changed<", `data-key="file/b//b.yml" data-parent="svc/b" data-name="b.yml"`,
+			`data-key="orphan/0123456789ab" data-parent="app" data-name="former-1"`, ">not in Git<", `id="svc-list" class="list-only" hx-swap-oob="true"`},
+			[]string{"<b>x", "<i>y", `data-key="file/a//d"`, `data-key="file/b//srv"`}},
+		{"/apps/up/50-apps/node?key=app", 200, []string{"Application", "<h2>50-apps</h2>", "itself after each fetch, with prune", "the last sync failed"}, nil},
+		{"/apps/up/50-apps/node?key=svc/web", 200, []string{"<h2>web</h2>", `data-tab="Events"`, `data-pane="Events" hidden`, "app:${TAG}", "health_status: unhealthy",
+			"<code>0123456789ab</code>", "docker logs 0123456789ab"}, nil},
+		{"/apps/up/50-apps/node?key=ctr/web/0123456789ab", 200, []string{"Container of web", "<h2>web-2</h2>", "ran out of memory", "exit code 137"}, nil},
+		{"/apps/up/50-apps/node?key=ctr/web/ffffffffffff", 200, []string{"That container is gone."}, nil},
+		{"/apps/up/50-apps/node?key=file/web//x", 200, []string{"File mounted by web", "<code>../deploy/${TOKEN}</code>", "<span class=\"badge warn\">1 file</span>"}, []string{`data-tab=`}},
+		{"/apps/up/50-apps/node?key=file/web//nope", 200, []string{"That mount is gone."}, nil},
+		{"/apps/up/50-apps/node?key=orphan/0123456789ab", 200, []string{"Container of no service", "<h2>former-1</h2>", "The next sync removes it"}, nil},
+		{"/apps/up/50-apps/node?key=svc/nope", 200, []string{"no such application or service"}, nil},
+		{"/apps/up/50-apps/node?key=nope", 200, []string{"Nothing in the tree goes by that name."}, nil},
+		{"/apps/down/50-apps/node?key=app", 200, []string{"cannot be reached"}, nil},
 		{"/apps/up/50-apps/services/web", 200, []string{`hx-get="/apps/up/50-apps/services/web/detail"`, `<a href="/apps/up/50-apps">50-apps</a>`}, nil},
 		{"/apps/up/50-apps/services/web/detail", 200, []string{"app:${TAG}", "../deploy/${TOKEN}", "2 files", "1 file", "ran out of memory", "docker logs 0123456789ab",
 			"exit code 137", "health_status: unhealthy", "not there", "sha256:aaaabbbbcccc", "took 1.5s", "<code>TOKEN</code>"}, nil},
 		{"/apps/up/50-apps/services/nope/detail", 200, []string{"no such application or service"}, nil},
+		{"/apps/up/10-edge/status", 200, []string{`data-name="init-1"`, ">completed<"}, []string{">exited<"}},
 		{"/apps/up/60-new/status", 200, []string{"in Git only"}, nil},
 		{"/apps/up/nope/status", 200, []string{"no such application"}, nil},
 		{"/apps/down/50-apps/status", 200, []string{"cannot be reached"}, nil},
@@ -418,5 +464,76 @@ func TestNotificationsAll(t *testing.T) {
 	body := get(s.Handler(), "/notifications/up").Body.String()
 	if n := strings.Count(body, `class="message warn"`); n != len(list) || !strings.Contains(body, "200 messages") {
 		t.Errorf("shown %d of %d", n, len(list))
+	}
+}
+
+// TestReview1 holds what the first cross-verification of U1 found.
+func TestReview1(t *testing.T) {
+	h := pages(t, nil)
+	body := func(path string) string { return get(h, path).Body.String() }
+
+	// 1: a sync that changed nothing is done.
+	edit = func(r *protocol.Report) {
+		r.Stacks[1].Last = &history.Run{ID: "r3", Stack: "50-apps", User: "Ann", To: "bbbbbbbbbb", Started: now.Add(-time.Minute), Finished: now, Result: history.Unchanged}
+	}
+	if st := body("/apps/up/50-apps/status"); !strings.Contains(st, "Sync OK") || strings.Contains(st, ">Syncing<") || !strings.Contains(st, "Nothing had to change.") {
+		t.Errorf("1: an unchanged sync: %s", st)
+	}
+	edit = nil
+
+	// 5: a file goes by the target it is mounted on, not by its place in the list.
+	st := body("/apps/up/50-apps/status")
+	if !strings.Contains(st, `data-key="file/a//etc/a"`) || !strings.Contains(st, `data-key="file/b//b.yml"`) {
+		t.Errorf("5: file keys: %s", st)
+	}
+	if p := body("/apps/up/50-apps/node?key=" + url.QueryEscape("file/web//x")); !strings.Contains(p, "<code>../deploy/${TOKEN}</code>") {
+		t.Errorf("5: the panel of a file by its target: %s", p)
+	}
+
+	// 8: an application that is gone takes its tree and list with it.
+	if st := body("/apps/up/nope/status"); !strings.Contains(st, `<div id="tree-src" hidden hx-swap-oob="true"></div>`) || !strings.Contains(st, `<div id="svc-list" class="list-only" hx-swap-oob="true"></div>`) {
+		t.Errorf("8: a gone application: %s", st)
+	}
+	if st := body("/apps/down/50-apps/status"); strings.Contains(st, "hx-swap-oob") {
+		t.Errorf("8: a host that does not answer keeps what the page shows: %s", st)
+	}
+
+	// 12: a container shows whether it is the one the files describe.
+	if !strings.Contains(st, `data-name="a-1"`) || !regexp.MustCompile(`data-name="a-1"[^>]*>.*?class="ico s-out"`).MatchString(st) {
+		t.Errorf("12: the sync of a container: %s", st)
+	}
+
+	// 13: a container's panel goes by the same name as its node.
+	if p := body("/apps/up/50-apps/node?key=ctr/web/0123456789ab"); !strings.Contains(p, "<h2>web-2</h2>") {
+		t.Errorf("13: the title of a container's panel: %s", p)
+	}
+
+	// 14: a container of no service shows what Docker says of it, and its events.
+	p := body("/apps/up/50-apps/node?key=orphan/0123456789ab")
+	for _, want := range []string{"<h2>former-1</h2>", "exit code 3", "sha256:999988887777", `data-tab="Events"`, ">die<"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("14: the panel of a container of no service has no %q: %s", want, p)
+		}
+	}
+	if p := body("/apps/up/50-apps/node?key=ctr/web/0123456789ab"); !strings.Contains(p, `data-node="svc/web"`) {
+		t.Errorf("14: a container's panel leads to its service: %s", p)
+	}
+
+	// 16: the whole message of a commit is at hand.
+	edit = func(r *protocol.Report) {
+		r.Commits["bbbbbbbbbb"] = git.Commit{ID: "bbbbbbbbbb", Author: "Bob", Time: now, Subject: "fix: y", Body: "Why it had to change."}
+	}
+	if st := body("/apps/up/50-apps/status"); !strings.Contains(st, "Why it had to change.") {
+		t.Errorf("16: the body of a commit: %s", st)
+	}
+	edit = nil
+}
+
+// TestReview2 holds what the second cross-verification of U1 found.
+func TestReview2(t *testing.T) {
+	h := pages(t, nil)
+	// 14: a container's Summary has what its service is wired to as well.
+	if p := get(h, "/apps/up/50-apps/node?key=ctr/web/0123456789ab").Body.String(); !strings.Contains(p, "app:${TAG}") || !strings.Contains(p, "../deploy/${TOKEN}") {
+		t.Errorf("14: %s", p)
 	}
 }

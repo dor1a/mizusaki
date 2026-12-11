@@ -14,7 +14,7 @@ import (
 // Version goes up when a message changes so that the other side would
 // misread it. Each side sends its own in VersionHeader and refuses another.
 const (
-	Version       = "4"
+	Version       = "5"
 	VersionHeader = "Mizusaki-Protocol"
 )
 
@@ -28,6 +28,10 @@ const (
 	PathPause   = "/api/v1/stacks/{stack}/pause"
 	// PathService also takes the name of a service.
 	PathService = "/api/v1/stacks/{stack}/services/{service}"
+	// PathMounts answers Mounts, and PathContainer, which also takes the
+	// short ID of a container, a Container.
+	PathMounts    = "/api/v1/stacks/{stack}/mounts"
+	PathContainer = "/api/v1/stacks/{stack}/containers/{container}"
 	// PathMessages answers Messages, and PathSettings Settings.
 	PathMessages = "/api/v1/messages"
 	PathSettings = "/api/v1/settings"
@@ -69,6 +73,10 @@ type Report struct {
 	Window string `json:"window,omitempty"`
 	// Syncing is the sync that runs on the host now, nil when none does.
 	Syncing *history.Run `json:"syncing,omitempty"`
+	// Commits are the author, time and subject of the commits the report
+	// names, by ID: the checkout's, the one Git has and the one each stack's
+	// last sync went to.
+	Commits map[string]git.Commit `json:"commits,omitempty"`
 }
 
 // Source is the branch in Git the host follows, as the agent last fetched it.
@@ -143,11 +151,19 @@ type Mount struct {
 	// of them changed since its container started; -1 when not known.
 	Tracked int `json:"tracked"`
 	Changed int `json:"changed"`
+	// Dir is set for a bind of a directory.
+	Dir bool `json:"dir,omitempty"`
 }
+
+// Mounts are the mounts of each service of a stack, by the name of the
+// service, as Service has them.
+type Mounts map[string][]Mount
 
 // Container is what Docker says of one container of a service.
 type Container struct {
-	ID         string    `json:"id"`
+	ID string `json:"id"`
+	// Number is the one Compose gave it among the containers of its service.
+	Number     int       `json:"number,omitempty"`
 	State      string    `json:"state"`
 	ExitCode   int       `json:"exit_code"`
 	OOMKilled  bool      `json:"oom_killed,omitempty"`

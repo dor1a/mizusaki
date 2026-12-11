@@ -144,7 +144,31 @@ func TestCompareStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Sync != OutOfSync || st.Health != Missing || !reflect.DeepEqual(st.Orphans, []Orphan{{"fedcba987654", "former"}, {"0123456789ab", "old"}}) {
-		t.Errorf("got %s %s, orphans %q", st.Sync, st.Health, st.Orphans)
+	var orphans []string
+	for _, o := range st.Orphans {
+		orphans = append(orphans, o.ID+" "+o.Service+" "+o.Container.ID+" "+string(o.Container.Health))
+	}
+	if st.Sync != OutOfSync || st.Health != Missing || !reflect.DeepEqual(orphans, []string{"fedcba987654 former fedcba987654 Healthy", "0123456789ab old 0123456789ab Healthy"}) {
+		t.Errorf("got %s %s, orphans %q", st.Sync, st.Health, orphans)
+	}
+}
+
+// The containers of a service go by their number, with how each runs.
+func TestCompareContainers(t *testing.T) {
+	in := input(compose.Service{Name: "web", Hash: "h", Scale: 2},
+		container(func(c *docker.Container) {
+			c.ID, c.Number, c.Hash, c.Health, c.RestartCount, c.StartedAt = "bbbbbbbbbbbbbbbb", 2, "x", "starting", 1, now.Add(-time.Second)
+		}),
+		container(func(c *docker.Container) { c.ID, c.Number = "aaaaaaaaaaaaaaaa", 1 }))
+	st, err := Compare(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Container{
+		{ID: "aaaaaaaaaaaa", Number: 1, State: "running", Sync: Synced, Health: Healthy, Started: now.Add(-time.Hour)},
+		{ID: "bbbbbbbbbbbb", Number: 2, State: "running", Sync: OutOfSync, Check: "starting", Health: Degraded, Restarts: 1, Started: now.Add(-time.Second)},
+	}
+	if got := st.Services[0].Containers; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
 	}
 }

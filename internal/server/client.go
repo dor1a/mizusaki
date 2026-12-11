@@ -92,6 +92,20 @@ func (a *Agent) Service(ctx context.Context, stack, service string) (protocol.Se
 	return sv, a.get(ctx, path, &sv)
 }
 
+// Mounts asks for the mounts of each service of a stack.
+func (a *Agent) Mounts(ctx context.Context, stack string) (protocol.Mounts, error) {
+	var m protocol.Mounts
+	return m, a.get(ctx, stackPath(protocol.PathMounts, stack), &m)
+}
+
+// Container asks what Docker says of one container of a stack, by its short
+// ID. ErrNoStack also stands for a container the stack does not have.
+func (a *Agent) Container(ctx context.Context, stack, id string) (protocol.Container, error) {
+	var c protocol.Container
+	path := strings.Replace(stackPath(protocol.PathContainer, stack), "{container}", url.PathEscape(id), 1)
+	return c, a.get(ctx, path, &c)
+}
+
 // History asks for the syncs of a stack, the newest first.
 func (a *Agent) History(ctx context.Context, stack string) ([]history.Run, error) {
 	var runs []history.Run

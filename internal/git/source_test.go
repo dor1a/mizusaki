@@ -145,6 +145,20 @@ func TestSource(t *testing.T) {
 	if files, err := s.Files(ctx, last, "h1/50-apps"); err != nil || !reflect.DeepEqual(files, []string{"h1/50-apps/a b", "h1/50-apps/docker-compose.yml"}) {
 		t.Errorf("files of a commit %q, %v", files, err)
 	}
+	// Each commit asked for once, a short ID and one the copy lacks left out.
+	unknown := strings.Repeat("0", len(last))
+	found := s.Commits(ctx, []string{last, first, last, first[:7], unknown, "", "--all"})
+	if len(found) != 2 || found[last].Subject != "three" || found[last].Author != "Ann" || found[last].Time.IsZero() || found[first].Subject != "one" {
+		t.Errorf("commits %+v", found)
+	}
+	// The message beyond its subject comes along.
+	if two := w.run(w.dir, "rev-parse", last+"~2"); s.Commits(ctx, []string{two})[two].Body != "with a body" {
+		t.Errorf("the body of a commit: %+v", s.Commits(ctx, []string{two}))
+	}
+	repo := &Repo{Dir: w.dir, Run: run.Command}
+	if found := repo.Commits(ctx, []string{last}); found[last].Subject != "three" {
+		t.Errorf("commits of the checkout %+v", found)
+	}
 
 	// A branch that was rewritten is followed all the same.
 	w.run(w.dir, "reset", "-q", "--hard", first)

@@ -33,6 +33,7 @@ func TestStatus(t *testing.T) {
 		{"an answer", protocol.Version, 200, `{"dir":"/docker/compose","stacks":[{"name":"50-apps","sync":"Synced"}]}`, ""},
 		{"the token is refused", "", 401, `{"error":"x"}`, "the agent refused the token"},
 		{"another protocol", "0", 412, `{"error":"x"}`, "the agent speaks protocol 0"},
+		{"the protocol before commits", "4", 200, `{}`, "the agent speaks protocol 4 and this server 5; run the same release of both"},
 		{"something else", "", 200, "<html>", "is not a mizusaki agent"},
 		{"it says why not", protocol.Version, 503, `{"error":"docker compose is 2.20.1"}`, "docker compose is 2.20.1"},
 		{"it does not say why", protocol.Version, 500, "oops", "500 Internal Server Error"},

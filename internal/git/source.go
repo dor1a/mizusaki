@@ -42,6 +42,8 @@ type Commit struct {
 	Author  string    `json:"author"`
 	Time    time.Time `json:"time"`
 	Subject string    `json:"subject"`
+	// Body is the rest of the message, for a commit described by Commits.
+	Body string `json:"body,omitempty"`
 }
 
 // Pending is what changed at some paths between the checkout and Git.
@@ -204,22 +206,69 @@ func (s *Source) Pending(ctx context.Context, from, tip string, paths, counted [
 	if len(p.Files) == 0 && p.Elsewhere == 0 {
 		return p, nil
 	}
-	out, err := s.git(ctx, slices.Concat([]string{"log", "-z", "--format=%H%x1f%an%x1f%cI%x1f%s", from + ".." + tip, "--"}, paths, counted)...)
+	out, err := s.git(ctx, slices.Concat([]string{"log", "-z", "--format=" + commitFormat, from + ".." + tip, "--"}, paths, counted)...)
 	if err != nil {
 		return p, err
 	}
 	for _, line := range fields(out) {
-		f := strings.SplitN(line, "\x1f", 4)
-		if len(f) != 4 {
-			return p, fmt.Errorf("git log printed %q", line)
-		}
-		at, err := time.Parse(time.RFC3339, f[2])
+		c, err := parseCommit(line)
 		if err != nil {
 			return p, err
 		}
-		p.Commits = append(p.Commits, Commit{ID: f[0], Author: f[1], Time: at, Subject: f[3]})
+		p.Commits = append(p.Commits, c)
 	}
 	return p, nil
+}
+
+// commitFormat is what git log prints of a commit for parseCommit, and
+// bodyFormat the same with the rest of the message after it.
+const (
+	commitFormat = "%H%x1f%an%x1f%cI%x1f%s"
+	bodyFormat   = commitFormat + "%x1f%b"
+)
+
+func parseCommit(line string) (Commit, error) {
+	f := strings.SplitN(strings.TrimRight(line, "\n"), "\x1f", 5)
+	if len(f) < 4 {
+		return Commit{}, fmt.Errorf("git log printed %q", line)
+	}
+	at, err := time.Parse(time.RFC3339, f[2])
+	if err != nil {
+		return Commit{}, err
+	}
+	c := Commit{ID: f[0], Author: f[1], Time: at, Subject: f[3]}
+	if len(f) == 5 {
+		c.Body = strings.TrimSpace(f[4])
+	}
+	return c, nil
+}
+
+// Commits returns the author, time and subject of each of ids that the copy
+// has, by ID. One it does not have is left out.
+func (s *Source) Commits(ctx context.Context, ids []string) map[string]Commit {
+	return commits(ctx, s.git, ids)
+}
+
+func commits(ctx context.Context, git func(context.Context, ...string) (string, error), ids []string) map[string]Commit {
+	found := map[string]Commit{}
+	for _, id := range ids {
+		if _, ok := found[id]; ok || id == "" {
+			continue
+		}
+		out, err := git(ctx, "log", "-1", "-z", "--format="+bodyFormat, "--end-of-options", id, "--")
+		if err != nil {
+			continue
+		}
+		list := fields(out)
+		if len(list) != 1 {
+			continue
+		}
+		// Only a full ID names the commit it asks for.
+		if c, err := parseCommit(list[0]); err == nil && c.ID == id {
+			found[id] = c
+		}
+	}
+	return found
 }
 
 // Diff is the text of what changed at paths, such as the Files of a Pending.

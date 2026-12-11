@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="{{asset "style.css"}}">
 <script src="{{asset "mode.js"}}"></script>
 <script src="{{asset "htmx.min.js"}}" defer></script>
+{{if eq .Page "app"}}<script src="{{asset "tree.js"}}" defer></script>{{end}}
 </head>
 <body>
 {{if eq .Page "notice"}}
@@ -124,70 +125,218 @@
 
 {{define "app" -}}
 {{template "top" .}}
-<p class="crumb"><a href="/?host={{.Host}}">{{.Host}}</a></p>
+<p class="crumb"><a href="/">Applications</a> / <a href="/?host={{.Host}}">{{.Host}}</a></p>
 <h1 class="title">{{.App}}</h1>
 <div id="pause-msg" aria-live="polite"></div>
-<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
+<div id="app-status" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
 <div id="sync-msg" aria-live="polite"></div>
+<section class="resources" id="resources" data-view="tree" data-base="/apps/{{seg .Host}}/{{seg .App}}">
+  <div class="tree-tools">
+    <div class="seg" role="group" aria-label="View"><button type="button" class="on" data-view="tree">Tree</button><button type="button" data-view="list">List</button></div>
+    <input type="search" id="tree-q" placeholder="Filter by name" aria-label="Filter by name">
+    <span class="sep tree-only"></span>
+    <button type="button" class="btn tree-only" data-act="center">Center</button>
+    <div class="zoom tree-only"><button type="button" data-act="zoom-out" title="Zoom out" aria-label="Zoom out">−</button><button type="button" class="pct" id="zoom-pct" data-act="zoom-reset" title="Back to 100%">100%</button><button type="button" data-act="zoom-in" title="Zoom in" aria-label="Zoom in">+</button></div>
+    <span class="sep tree-only"></span>
+    <button type="button" class="btn tree-only" data-act="fold-all">Fold all</button>
+    <button type="button" class="btn tree-only" data-act="unfold-all">Unfold all</button>
+    <span class="muted small hint tree-only">Drag to move, wheel to zoom</span>
+  </div>
+  <div class="tree-pane" id="tree-pane"><div class="world" id="tree-world"><svg class="edges" id="tree-edges" aria-hidden="true"></svg></div></div>
+  <div id="svc-list" class="list-only"></div>
+</section>
+<div id="tree-src" hidden></div>
+<div id="app-pending"></div>
 <div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff" hx-trigger="load" hx-swap="outerHTML"></div>
 <h2 class="section-title">Syncs</h2>
 <div hx-get="/apps/{{seg .Host}}/{{seg .App}}/history" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"></div>
+<div class="backdrop" id="backdrop" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Details"><div id="drawer-content"></div></aside>
 {{template "bottom" .}}
 {{- end}}
 
+{{define "hicon" -}}
+{{if eq . "Healthy"}}<svg class="ico h-healthy" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3C6.4 16.2 3 13 3 9.1 3 6.3 5.2 4.2 7.9 4.2c1.6 0 3.1.8 4.1 2.1 1-1.3 2.5-2.1 4.1-2.1 2.7 0 4.9 2.1 4.9 4.9 0 3.9-3.4 7.1-9 11.2z"/></svg>
+{{- else if eq . "Degraded"}}<svg class="ico h-degraded" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.3C6.4 16.2 3 13 3 9.1 3 6.3 5.2 4.2 7.9 4.2c1.6 0 3.1.8 4.1 2.1 1-1.3 2.5-2.1 4.1-2.1 2.7 0 4.9 2.1 4.9 4.9 0 3.9-3.4 7.1-9 11.2z"/><path class="in" d="M12.4 6.4 10.4 10.6l3.2 1.6-2 4.2"/></svg>
+{{- else if eq . "Progressing"}}<svg class="ico h-progressing spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.8a8.2 8.2 0 1 0 8.2 8.2" stroke-width="2.6"/></svg>
+{{- else if eq . "Completed"}}<svg class="ico h-completed" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M7.8 12.4l2.8 2.8 5.6-5.8"/></svg>
+{{- else if eq . "Missing"}}<svg class="ico h-missing" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-width="2.2" stroke-dasharray="3.2 2.6"/></svg>
+{{- else if .}}<svg class="ico h-unknown" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.6h.01"/></svg>{{end}}
+{{- end}}
+
+{{define "sicon" -}}
+{{if eq . "Synced"}}<svg class="ico s-synced" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M7.8 12.4l2.8 2.8 5.6-5.8"/></svg>
+{{- else if eq . "OutOfSync"}}<svg class="ico s-out" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M12 16.6V7.8M8.4 11.2 12 7.6l3.6 3.6"/></svg>
+{{- else if eq . "Syncing" "Running"}}<svg class="ico s-syncing spin" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>
+{{- else if eq . "Failed"}}<svg class="ico s-fail" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M9 9l6 6M15 9l-6 6"/></svg>
+{{- else if eq . "Succeeded" "Unchanged"}}<svg class="ico s-synced" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M7.8 12.4l2.8 2.8 5.6-5.8"/></svg>
+{{- else if .}}<svg class="ico s-unknown" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path class="in" d="M9.6 9.4a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4M12 16.6h.01"/></svg>{{end}}
+{{- end}}
+
+{{define "kicon" -}}
+{{if eq . "app"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>
+{{- else if eq . "svc"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>
+{{- else if eq . "ctr"}}<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6.5" width="17" height="11" rx="1.5"/><path d="M7.5 6.5v11M12 6.5v11M16.5 6.5v11"/></svg>
+{{- else if eq . "dir"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v10h-17z"/></svg>
+{{- else}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></svg>{{end}}
+{{- end}}
+
+{{define "st-health"}}<span class="st">{{template "hicon" .}}{{.}}</span>{{end}}
+{{define "st-sync"}}<span class="st">{{template "sicon" .}}{{.}}</span>{{end}}
+
+{{define "commit" -}}
+{{with .}}<p class="commit" title="{{.Subject}}{{with .Body}}&#10;&#10;{{.}}{{end}}&#10;&#10;{{local .Time}}"><b>{{.Author}}</b>: {{first .Subject}}</p>{{end}}
+{{- end}}
+
 {{define "app-status" -}}
-{{if .Err}}<p class="msg bad">{{.Err}}</p>{{else}}
-<div class="summary">
-  {{template "badge" .Stack.Sync}}{{if .Stack.Health}} {{template "badge" .Stack.Health}}{{end}}{{template "tags" .Stack}}
-  {{template "where" .Report}}
+{{if .Err}}<p class="msg bad">{{.Err}}</p>
+{{if .Gone}}<div id="tree-src" hidden hx-swap-oob="true"></div>
+<div id="svc-list" class="list-only" hx-swap-oob="true"></div>
+<div id="app-pending" hx-swap-oob="true"></div>{{end}}
+{{else}}
+<div class="status-panel">
+  <div>
+    <h3>App health</h3>
+    <div class="main">{{if .Stack.Health}}{{template "hicon" .Stack.Health}}{{.Stack.Health}}{{else}}<span class="muted">Not known</span>{{end}}</div>
+    {{$n := 0}}{{range .Stack.Services}}{{if and (ne .Health "Healthy") (ne .Health "Completed")}}{{$n = 1}}<p><b>{{.Name}}</b>: {{.Health}}{{with .Why}}, {{index . 0}}{{end}}</p>{{end}}{{end}}
+    {{if and (not $n) .Stack.Services}}<p>{{if eq (len .Stack.Services) 1}}Its service is{{else}}All {{len .Stack.Services}} services are{{end}} as they should be.</p>{{end}}
+    {{with .Stack.Orphans}}<p>{{many (len .) "container"}} of no service.</p>{{end}}
+  </div>
+  <div>
+    <h3>Sync status</h3>
+    <div class="main">{{if .Syncing}}{{template "sicon" "Syncing"}}Syncing{{else}}{{template "sicon" (print .Stack.Sync)}}{{.Stack.Sync}}{{end}}</div>
+    <p>{{with .Report.Source}}{{if .Commit}}{{if eq $.Stack.Sync "Synced"}}to{{else}}from{{end}} {{.Branch}} (<code>{{short .Commit}}</code>){{else}}{{.Branch}}, not fetched yet{{end}}{{else}}checkout <code>{{short .Report.Checkout.Commit}}</code>, Git is not followed{{end}}</p>
+    <p>{{if .Stack.Manual}}Synced by hand only.{{else if .Stack.Paused}}Automatic sync paused by {{.Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.{{else if .Stack.Auto}}Automatic sync is on{{with .Report.Window}}, except in the sync window {{.}} that is on now{{end}}.{{else}}Automatic sync is off.{{end}}{{if .Stack.Prune}} Prune is on.{{end}}</p>
+    {{template "commit" .Tip}}
+  </div>
+  <div>
+    <h3>Last sync</h3>
+    {{with .Stack.Last}}
+    <div class="main">{{template "sicon" (print .Result)}}{{if eq .Result "Failed"}}Sync failed{{else if eq .Result "Running"}}Syncing{{else}}Sync OK{{end}}</div>
+    {{if eq .Result "Unchanged"}}<p>Nothing had to change.</p>{{end}}
+    <p>{{with .To}}to <code>{{short .}}</code> {{end}}<span title="{{local .Started}}">{{if .Finished.IsZero}}{{ago .Started}}{{else}}{{ago .Finished}}{{end}}</span>, asked by {{.User}}{{if .Auto}} on its own{{end}}, <code>{{.ID}}</code></p>
+    {{with .Err}}<p class="bad">{{.}}</p>{{end}}
+    {{template "commit" $.Last}}
+    {{else}}<div class="main muted">Never synced</div>{{end}}
+  </div>
 </div>
-<div class="actions">
+<div class="actions toolbar">
   {{if .Stack.Manual}}<span class="muted small">This application is synced by hand only (.cd/mizusaki.json).</span>
   {{else if .Report.Syncing}}<span class="chip busy">{{if eq .Report.Syncing.Stack .Stack.Name}}Syncing, asked by {{.Report.Syncing.User}}{{else}}{{.Host}} is syncing {{.Report.Syncing.Stack}}{{end}}</span>
-  {{else if not .Report.Settings}}<button type="button" class="button primary" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/sync" hx-target="#sync-msg" hx-disabled-elt="this" hx-confirm="Sync {{.Stack.Name}} on {{.Host}}? The host's checkout moves to the commit Git has, and the application's containers that differ are made again.">Sync</button>
+  {{else if not .Report.Settings}}<button type="button" class="btn primary" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/sync" hx-target="#sync-msg" hx-disabled-elt="this" hx-confirm="Sync {{.Stack.Name}} on {{.Host}}? The host's checkout moves to the commit Git has, and the application's containers that differ are made again."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>Sync</button>
   {{end}}
   {{if and .Stack.Auto (not .Stack.Manual)}}
-  {{if .Stack.Paused}}<span class="muted small">Automatic sync paused by {{.Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.</span>
-  <button type="button" class="button" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-target="#pause-msg" hx-disabled-elt="this">Start automatic sync</button>
-  {{else}}<span class="muted small">Synced on its own after each fetch{{with .Report.Window}}, except in the sync window {{.}} that is on now{{end}}.</span>
-  <button type="button" class="button" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="Pause the automatic sync of {{.Stack.Name}} on {{.Host}}? It stays paused until someone starts it again, and Sync still works.">Pause automatic sync</button>
+  {{if .Stack.Paused}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-target="#pause-msg" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Start automatic sync</button>
+  {{else}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="Pause the automatic sync of {{.Stack.Name}} on {{.Host}}? It stays paused until someone starts it again, and Sync still works."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>Pause automatic sync</button>
   {{end}}{{end}}
+  <button type="button" class="btn" hx-get="/apps/{{seg .Host}}/{{seg .Stack.Name}}/status" hx-target="#app-status" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></svg>Refresh</button>
+  {{template "where" .Report}}
 </div>
 {{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
 {{with .Report.Env}}<p class="msg bad">No application here can be synced: {{.}}</p>{{end}}
 {{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
 {{with .Stack.Err}}<p class="msg bad">{{.}}</p>{{end}}
+{{with .MountsErr}}<p class="msg bad">The files the services mount are not in the tree: {{.}}</p>{{end}}
 {{if .Stack.New}}<div class="card empty">This application is in Git only. The host does not have its files yet.</div>{{end}}
-{{if .Stack.Services}}
-<h2 class="section-title">Services</h2>
+<div id="tree-src" hidden hx-swap-oob="true">
+{{range .Nodes}}<div class="node{{if eq .Kind "app"}} root{{end}}{{if .Orphan}} orphan{{end}}{{if ne .Kind "app"}}{{if eq .Health "Progressing"}} progressing{{else if eq .Health "Degraded"}} degraded{{end}}{{end}}" data-key="{{.Key}}" data-parent="{{.Parent}}" data-name="{{.Name}}" title="{{.Name}}{{with .Title}}: {{.}}{{end}}"><div class="kind">{{template "kicon" .Kind}}{{.Kind}}</div><div class="body"><div class="nm">{{.Name}}</div><div class="meta">{{template "hicon" .Health}}{{template "sicon" .Sync}}{{range .Tags}}<span class="tag{{with .Class}} {{.}}{{end}}">{{.Text}}</span>{{end}}</div></div></div>
+{{end}}</div>
+<div id="svc-list" class="list-only" hx-swap-oob="true">
+{{if or .Stack.Services .Stack.Orphans}}
 <div class="table-scroll"><table class="list services">
-  <thead><tr><th class="c-name">Service</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th>Notes</th></tr></thead>
+  <thead><tr><th class="c-name">Service</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th class="c-count">Containers</th><th>Notes</th></tr></thead>
   <tbody>
   {{range .Stack.Services}}
-  <tr>
-    <td><div class="name"><a href="/apps/{{seg $.Host}}/{{seg $.Stack.Name}}/services/{{seg .Name}}">{{.Name}}</a></div></td>
-    <td>{{template "badge" .Sync}}</td>
-    <td>{{template "badge" .Health}}</td>
+  <tr data-name="{{.Name}}">
+    <td><div class="name"><a href="?node=svc/{{.Name}}" data-node="svc/{{.Name}}">{{.Name}}</a></div></td>
+    <td>{{template "st-sync" (print .Sync)}}</td>
+    <td>{{template "st-health" .Health}}</td>
+    <td class="muted">{{len .Containers}}</td>
     <td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td>
+  </tr>
+  {{end}}
+  {{range .Stack.Orphans}}
+  <tr data-name="{{.Service}}">
+    <td><div class="name"><a href="?node=orphan/{{.ID}}" data-node="orphan/{{.ID}}">{{.Service}}</a> <span class="tag warn">not in Git</span></div></td>
+    <td></td>
+    <td>{{with .Container.Health}}{{template "st-health" .}}{{end}}</td>
+    <td class="muted">1</td>
+    <td class="notes">A container of a service the files no longer have. <code>{{.ID}}</code></td>
   </tr>
   {{end}}
   </tbody>
 </table></div>
-{{end}}
-{{if .Stack.Orphans}}
-<h2 class="section-title">Containers of no service</h2>
-<div class="table-scroll"><table class="list">
-  <thead><tr><th class="c-name">Service it was made for</th><th>Container</th></tr></thead>
-  <tbody>{{range .Stack.Orphans}}<tr><td><div class="name">{{.Service}}</div></td><td><code>{{.ID}}</code></td></tr>{{end}}</tbody>
-</table></div>
-{{end}}
-{{with .Stack.Pending}}
+{{else}}<div class="card empty">No service runs here.</div>{{end}}
+</div>
+<div id="app-pending" hx-swap-oob="true">
+{{with .Stack.Pending}}{{if .Commits}}
 <h2 class="section-title">In Git, not on the host yet</h2>
 <div class="table-scroll"><table class="list commits">
   <tbody>{{range .Commits}}<tr><td class="c-commit"><code>{{short .ID}}</code></td><td>{{.Subject}}</td><td class="muted c-who">{{.Author}}</td><td class="muted c-when" title="{{local .Time}}">{{ago .Time}}</td></tr>
   {{end}}</tbody>
 </table></div>
+{{end}}{{end}}
+</div>
 {{end}}
+{{- end}}
+
+{{define "node" -}}
+<div class="drawer-head">
+  <div class="head-text">
+    <div class="kindlabel">{{if eq .Kind "app"}}Application{{else if eq .Kind "svc"}}Service{{else if eq .Kind "ctr"}}Container of {{.Service.Name}}{{else if eq .Kind "orphan"}}Container of no service{{else if eq .Kind "file"}}{{if and .Mount .Mount.Dir}}Directory{{else}}File{{end}} mounted by {{.Service.Name}}{{end}}</div>
+    <h2>{{if .Name}}{{.Name}}{{else}}{{.Key}}{{end}}</h2>
+  </div>
+  <button type="button" class="icon-btn" data-act="close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+{{if .Err}}<div class="drawer-body"><p class="msg bad">{{.Err}}</p></div>{{else}}
+{{$tabs := .Tabs}}{{if gt (len $tabs) 1}}<div class="drawer-tabs" role="tablist">{{range $i, $t := $tabs}}<button type="button" role="tab" data-tab="{{$t}}"{{if eq $i 0}} class="on"{{end}}>{{$t}}{{if and (eq $t "Events") $.Events}} <span class="badge">{{len $.Events}}</span>{{end}}</button>{{end}}</div>{{end}}
+<div class="drawer-body">
+<section data-pane="Summary">
+{{if eq .Kind "app"}}
+  <div class="table-scroll"><table class="list facts"><tbody>
+  <tr><th scope="row">Sync</th><td>{{template "st-sync" (print .Stack.Sync)}}</td></tr>
+  <tr><th scope="row">Health</th><td>{{with .Stack.Health}}{{template "st-health" .}}{{else}}<span class="muted">not known</span>{{end}}</td></tr>
+  <tr><th scope="row">Synced by</th><td>{{if .Stack.Manual}}hand only{{else if .Stack.Auto}}itself after each fetch{{if .Stack.Paused}}, paused by {{.Stack.Paused.User}}{{end}}{{else}}hand{{end}}{{if .Stack.Prune}}, with prune{{end}}</td></tr>
+  <tr><th scope="row">Where</th><td>{{template "where" .Report}}</td></tr>
+  <tr><th scope="row">Services</th><td>{{len .Stack.Services}}{{with .Stack.Orphans}}, and {{many (len .) "container"}} of no service{{end}}</td></tr>
+  </tbody></table></div>
+  {{with .Notes}}<h3 class="section-title">Needs a look</h3><ul class="notes-list">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+{{else if eq .Kind "svc"}}
+  {{template "wiring" .Service}}
+  <h3 class="section-title">Containers</h3>
+  {{range .Service.Containers}}<div class="card container">{{template "ctr-facts" .}}</div>{{else}}<div class="card empty">No container of this service is on the host.</div>{{end}}
+{{else if eq .Kind "ctr"}}
+  <p class="muted small">A container of the service <a href="?node=svc/{{.Service.Name}}" data-node="svc/{{.Service.Name}}">{{.Service.Name}}</a>.</p>
+  {{with .Container}}{{template "ctr-facts" .}}{{end}}
+  {{template "wiring" .Service}}
+{{else if eq .Kind "file"}}
+  {{with .Mount}}<div class="table-scroll"><table class="list facts"><tbody>
+  <tr><th scope="row">Source</th><td><code>{{.Source}}</code>{{if .Dir}} <span class="tag">directory</span>{{end}}</td></tr>
+  <tr><th scope="row">Target</th><td><code>{{.Target}}</code>{{if .ReadOnly}} <span class="tag">read only</span>{{end}}</td></tr>
+  <tr><th scope="row">Git tracks</th><td>{{if ge .Tracked 0}}{{many .Tracked "file"}}{{else}}<span class="muted">not known</span>{{end}}</td></tr>
+  <tr><th scope="row">Changed since it started</th><td>{{if gt .Changed 0}}<span class="badge warn">{{many .Changed "file"}}</span> A sync makes the container again.{{else if eq .Changed 0}}none{{else}}<span class="muted">not known</span>{{end}}</td></tr>
+  </tbody></table></div>{{end}}
+  <p class="muted small">The path is as the files write it. No value from an env file leaves the host.</p>
+{{else if eq .Kind "orphan"}}
+  {{with .Orphan}}<p class="muted small">Made for <b>{{.Service}}</b>, a service the files no longer have.{{with .Container.Health}} {{template "st-health" .}}{{end}}</p>{{end}}
+  {{with .Container}}{{template "ctr-facts" .}}{{else}}{{with .Orphan}}<div class="table-scroll"><table class="list facts"><tbody>
+  <tr><th scope="row">Container</th><td><code>{{.ID}}</code></td></tr>
+  <tr><th scope="row">State</th><td>{{.Container.State}}</td></tr>
+  {{if not .Container.Started.IsZero}}<tr><th scope="row">Started</th><td><span title="{{local .Container.Started}}">{{ago .Container.Started}}</span>{{if .Container.Restarts}} · restarted {{many .Container.Restarts "time"}}{{end}}</td></tr>{{end}}
+  </tbody></table></div>{{end}}{{end}}
+  {{with .DockerErr}}<p class="msg bad">What Docker says of it could not be read: {{.}}</p>{{end}}
+  <p class="muted small">Compose leaves it running. {{if .Stack.Prune}}The next sync removes it, as prune is on.{{else}}A sync with prune would remove it.{{end}}</p>
+{{end}}
+</section>
+{{if gt (len $tabs) 1}}
+<section data-pane="Events" hidden>
+  {{if .Events}}<div class="table-scroll"><table class="list"><thead><tr><th>When</th>{{if eq .Kind "svc"}}<th>Container</th>{{end}}<th>Event</th></tr></thead><tbody>
+  {{range .Events}}<tr><td class="muted c-when" title="{{local .Time}}">{{ago .Time}}</td>{{if eq $.Kind "svc"}}<td><code>{{.Container}}</code></td>{{end}}<td>{{.Action}}{{with .ExitCode}}, exit code {{.}}{{end}}</td></tr>{{end}}
+  </tbody></table></div>
+  {{else}}<p class="muted">No events in the last day.</p>{{end}}
+</section>
+{{end}}
+</div>
 {{end}}
 {{- end}}
 
@@ -201,6 +350,20 @@
 
 {{define "service-detail" -}}
 {{if .Err}}<p class="msg bad">{{.Err}}</p>{{else}}{{with .Service}}
+{{template "wiring" .}}
+<h2 class="section-title">Containers</h2>
+{{range .Containers}}
+<div class="card container">
+  {{template "ctr-facts" .}}
+  <div class="table-scroll"><table class="list facts"><tbody>
+  <tr><th scope="row">Events, last day</th><td>{{range .Events}}<div><span title="{{local .Time}}">{{ago .Time}}</span>: {{.Action}}{{with .ExitCode}}, exit code {{.}}{{end}}</div>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  </tbody></table></div>
+</div>
+{{else}}<div class="card empty">No container of this service is on the host.</div>{{end}}
+{{end}}{{end}}
+{{- end}}
+
+{{define "wiring" -}}
 {{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
 <h2 class="section-title">As written in Git</h2>
 <p class="muted small">Variables stay as <code>${...}</code>. No value leaves the host.</p>
@@ -225,23 +388,19 @@
   {{end}}</tbody>
 </table></div>
 {{end}}
-<h2 class="section-title">Containers</h2>
-{{range .Containers}}
-<div class="card container">
-  <div class="summary"><code title="{{.ID}}">{{id .ID}}</code> <span class="badge {{if eq .State "running"}}good{{else}}bad{{end}}">{{.State}}</span>{{with .Health}} <span class="badge {{if eq . "healthy"}}good{{else if eq . "starting"}}busy{{else}}bad{{end}}">{{.}}</span>{{end}}{{if .OOMKilled}} <span class="badge bad">ran out of memory</span>{{end}}</div>
-  <div class="table-scroll"><table class="list facts">
-    <tbody>
-    <tr><th scope="row">Started</th><td>{{if not .StartedAt.IsZero}}<span title="{{local .StartedAt}}">{{ago .StartedAt}}</span>{{end}}{{if .Restarts}} · restarted {{many .Restarts "time"}}{{end}}</td></tr>
-    {{if ne .State "running"}}<tr><th scope="row">Ended</th><td>{{if not .FinishedAt.IsZero}}<span title="{{local .FinishedAt}}">{{ago .FinishedAt}}</span>, {{end}}exit code {{.ExitCode}}</td></tr>{{end}}
-    <tr><th scope="row">Image</th><td><code title="{{.Image}}">{{id .Image}}</code>{{with .Digest}} · pulled as <code title="{{.}}">sha256:{{id .}}</code>{{end}}</td></tr>
-    {{if .Checks}}<tr><th scope="row">Health checks</th><td>{{range .Checks}}<div><span title="{{local .Start}}">{{ago .Start}}</span>: exit code {{.ExitCode}}, took {{span .Start .End}}</div>{{end}}</td></tr>{{end}}
-    <tr><th scope="row">Events, last day</th><td>{{range .Events}}<div><span title="{{local .Time}}">{{ago .Time}}</span>: {{.Action}}{{with .ExitCode}}, exit code {{.}}{{end}}</div>{{else}}<span class="muted">none</span>{{end}}</td></tr>
-    </tbody>
-  </table></div>
-  <p class="muted small">Its logs and what its health checks printed stay on the host. To read them there: <code>docker logs {{id .ID}}</code></p>
-</div>
-{{else}}<div class="card empty">No container of this service is on the host.</div>{{end}}
-{{end}}{{end}}
+{{- end}}
+
+{{define "ctr-facts" -}}
+<div class="summary"><code title="{{.ID}}">{{id .ID}}</code> <span class="badge {{if eq .State "running"}}good{{else}}bad{{end}}">{{.State}}</span>{{with .Health}} <span class="badge {{if eq . "healthy"}}good{{else if eq . "starting"}}busy{{else}}bad{{end}}">{{.}}</span>{{end}}{{if .OOMKilled}} <span class="badge bad">ran out of memory</span>{{end}}</div>
+<div class="table-scroll"><table class="list facts">
+  <tbody>
+  <tr><th scope="row">Started</th><td>{{if not .StartedAt.IsZero}}<span title="{{local .StartedAt}}">{{ago .StartedAt}}</span>{{end}}{{if .Restarts}} · restarted {{many .Restarts "time"}}{{end}}</td></tr>
+  {{if ne .State "running"}}<tr><th scope="row">Ended</th><td>{{if not .FinishedAt.IsZero}}<span title="{{local .FinishedAt}}">{{ago .FinishedAt}}</span>, {{end}}exit code {{.ExitCode}}</td></tr>{{end}}
+  <tr><th scope="row">Image</th><td><code title="{{.Image}}">{{id .Image}}</code>{{with .Digest}} · pulled as <code title="{{.}}">sha256:{{id .}}</code>{{end}}</td></tr>
+  {{if .Checks}}<tr><th scope="row">Health checks</th><td>{{range .Checks}}<div><span title="{{local .Start}}">{{ago .Start}}</span>: exit code {{.ExitCode}}, took {{span .Start .End}}</div>{{end}}</td></tr>{{end}}
+  </tbody>
+</table></div>
+<p class="muted small">Its logs and what its health checks printed stay on the host. To read them there: <code>docker logs {{id .ID}}</code></p>
 {{- end}}
 
 {{define "app-diff" -}}

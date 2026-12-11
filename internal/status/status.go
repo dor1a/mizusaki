@@ -62,6 +62,29 @@ type Service struct {
 	// Mounts is set when files mounted into it changed since its container
 	// was made. Compose does not see that, so a sync recreates it.
 	Mounts bool `json:"mounts,omitempty"`
+	// Containers are in the order of their numbers.
+	Containers []Container `json:"containers,omitempty"`
+}
+
+// Container is one container and how it runs. It goes by its short ID and
+// the number Compose gave it: a container_name can hold a value from .env.
+type Container struct {
+	ID     string `json:"id"`
+	Number int    `json:"number,omitempty"`
+	// State is Docker's, and Check its health check's, "" without one.
+	State string `json:"state"`
+	// Sync is whether it is the container the files describe, "" for one of
+	// no service.
+	Sync     Sync      `json:"sync,omitempty"`
+	Check    string    `json:"check,omitempty"`
+	Health   Health    `json:"health"`
+	Restarts int       `json:"restarts,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+}
+
+func containerOf(ct docker.Container, sync Sync, health Health) Container {
+	return Container{ID: ct.ID[:min(12, len(ct.ID))], Number: ct.Number, State: ct.State, Sync: sync, Check: ct.Health, Health: health,
+		Restarts: ct.RestartCount, Started: ct.StartedAt}
 }
 
 // Stack is the status of one stack.
@@ -111,6 +134,8 @@ func (s *Stack) Behind(p git.Pending) {
 type Orphan struct {
 	ID      string `json:"id"`
 	Service string `json:"service"`
+	// Container is how it runs. Its health counts for nothing else.
+	Container Container `json:"container"`
 }
 
 // Input is everything Compare looks at.
@@ -155,7 +180,8 @@ func Compare(in Input) (Stack, error) {
 			continue
 		}
 		for _, ct := range cts {
-			st.Orphans = append(st.Orphans, Orphan{ID: ct.ID[:min(12, len(ct.ID))], Service: name})
+			health, _ := healthOf(ct, in.Now)
+			st.Orphans = append(st.Orphans, Orphan{ID: ct.ID[:min(12, len(ct.ID))], Service: name, Container: containerOf(ct, "", health)})
 		}
 	}
 	slices.SortFunc(st.Orphans, func(a, b Orphan) int {
@@ -190,6 +216,11 @@ func (in *Input) service(want compose.Service, have []docker.Container) (Service
 		}
 		health, why := healthOf(ct, in.Now)
 		s.Health = worst(s.Health, health)
+		sync := Synced
+		if ct.Hash != want.Hash {
+			sync = OutOfSync
+		}
+		s.Containers = append(s.Containers, containerOf(ct, sync, health))
 		if why != "" && !slices.Contains(s.Why, why) {
 			s.Why = append(s.Why, why)
 		}
@@ -218,6 +249,9 @@ func (in *Input) service(want compose.Service, have []docker.Container) (Service
 			s.Mounts = true
 		}
 	}
+	slices.SortFunc(s.Containers, func(a, b Container) int {
+		return cmp.Or(cmp.Compare(a.Number, b.Number), cmp.Compare(a.ID, b.ID))
+	})
 	return s, nil
 }
 

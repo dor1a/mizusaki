@@ -24,6 +24,7 @@ import (
 	"unicode"
 
 	"github.com/dor1a/mizusaki/internal/auth"
+	"github.com/dor1a/mizusaki/internal/git"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/protocol"
@@ -70,6 +71,8 @@ func New(cfg Config) (*Server, error) {
 		"span":  func(a, b time.Time) string { return b.Sub(a).Round(time.Millisecond).String() },
 		"state": stateClass,
 		"text":  discordText,
+		"age":   s.age,
+		"first": firstLine,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -91,6 +94,7 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("GET /apps/{host}/{app}/status", s.appStatus)
 	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
 	app.HandleFunc("GET /apps/{host}/{app}/history", s.appHistory)
+	app.HandleFunc("GET /apps/{host}/{app}/node", s.appNode)
 	app.HandleFunc("GET /apps/{host}/{app}/services/{service}", s.service)
 	app.HandleFunc("GET /apps/{host}/{app}/services/{service}/detail", s.serviceDetail)
 	app.HandleFunc("POST /apps/{host}/{app}/sync", s.appSync)
@@ -337,13 +341,26 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "app", p)
 }
 
-// appView is the part of an application's page that loads again and again.
+// appView is the part of an application's page that loads again and again:
+// its status panel and actions, and out of band its tree, its list of
+// services and what Git has for it.
 type appView struct {
 	Host        string
 	Stack       status.Stack
 	Report      protocol.Report
 	SourceIssue string
 	Err         string
+	// Gone is set when the host has no application of that name, so the
+	// page drops its tree and list.
+	Gone bool
+	// Tip is the commit Git has, or the checkout's when Git is not followed,
+	// and Last the one the last sync went to; nil when not known.
+	Tip, Last *git.Commit
+	// Syncing is set while a sync of this application runs.
+	Syncing bool
+	Nodes   []treeNode
+	// MountsErr is why the files the services mount are not in the tree.
+	MountsErr string
 }
 
 func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
@@ -362,8 +379,30 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		v.Err = err.Error()
+		v.Err, v.Gone = err.Error(), errors.Is(err, server.ErrNoStack)
+		s.render(w, http.StatusOK, "app-status", v)
+		return
 	}
+	tip := report.Checkout.Commit
+	if src := report.Source; src != nil && src.Commit != "" {
+		tip = src.Commit
+	}
+	if c, ok := report.Commits[tip]; ok {
+		v.Tip = &c
+	}
+	if l := v.Stack.Last; l != nil {
+		if c, ok := report.Commits[l.To]; ok {
+			v.Last = &c
+		}
+	}
+	v.Syncing = report.Syncing != nil && report.Syncing.Stack == v.Stack.Name
+	var mounts protocol.Mounts
+	if !v.Stack.New && v.Stack.Sync != status.Unknown {
+		if mounts, err = a.Mounts(r.Context(), v.Stack.Name); err != nil {
+			v.MountsErr = err.Error()
+		}
+	}
+	v.Nodes = s.tree(v, mounts)
 	s.render(w, http.StatusOK, "app-status", v)
 }
 
