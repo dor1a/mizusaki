@@ -8,12 +8,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata" // a host without zoneinfo still reads the windows' zones
+
+	"github.com/dor1a/mizusaki/internal/compose"
+	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/protocol"
 )
 
 // SettingsFile is mizusaki's settings in the repository (R2), by its path
@@ -176,4 +182,99 @@ func (a *Agent) settings(ctx context.Context, src string) (Settings, error) {
 		}
 	}
 	return parseSettings(data)
+}
+
+// stackNames are the stacks of the host: those in the checkout, and those
+// Git has at commit that the checkout does not yet.
+func (a *Agent) stackNames(ctx context.Context, prefix, commit string) ([]string, error) {
+	names, err := a.compose.Stacks()
+	if err != nil {
+		return nil, fmt.Errorf("the stacks in the checkout cannot be read: %w", err)
+	}
+	if a.source == nil || commit == "" {
+		return names, nil
+	}
+	files, err := a.source.Files(ctx, commit, strings.TrimSuffix(prefix, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("the stacks in Git cannot be read: %w", err)
+	}
+	for _, f := range files {
+		name, file, _ := strings.Cut(strings.TrimPrefix(f, prefix), "/")
+		if file == compose.File && compose.IsStack(name) && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// settingsAnswer answers how the agent is set up and the settings in Git it
+// follows, with the stacks of the host each pattern applies to (R43). An auto
+// pattern leaves out a stack that manual wins over, as the sync does.
+func (s *API) settingsAnswer(w http.ResponseWriter, req *http.Request) {
+	ctx, cancel := context.WithTimeout(req.Context(), statusLimit)
+	defer cancel()
+	a := s.agent
+	out := s.setup
+	if v, err := a.compose.Version(ctx); err == nil {
+		out.Compose = v
+	}
+	f := protocol.SettingsFile{Path: SettingsFile}
+	read := func() (Settings, error) {
+		if a.source == nil {
+			return a.settings(ctx, "")
+		}
+		fetched, err := a.source.Fetched()
+		if err != nil {
+			return Settings{}, err
+		}
+		if fetched.At.IsZero() {
+			return Settings{}, errors.New("not fetched from Git yet")
+		}
+		if f.Commit, err = a.source.Tip(ctx); err != nil {
+			return Settings{}, err
+		}
+		return a.settings(ctx, f.Commit)
+	}
+	set, err := read()
+	var c git.Checkout
+	var names []string
+	if err == nil {
+		if c, err = a.repo.Checkout(ctx); err != nil {
+			err = fmt.Errorf("the checkout cannot be read: %w", err)
+		}
+	}
+	if err == nil {
+		names, err = a.stackNames(ctx, c.Prefix, f.Commit)
+	}
+	if err != nil {
+		f.Err = err.Error()
+		out.File = f
+		answer(w, http.StatusOK, out)
+		return
+	}
+	// patterns are the stacks each pattern applies to; skip leaves out one
+	// that another setting wins over.
+	patterns := func(list []string, skip func(string) bool) []protocol.Pattern {
+		var all []protocol.Pattern
+		for _, p := range list {
+			pt := protocol.Pattern{Pattern: p}
+			for _, name := range names {
+				if matches([]string{p}, c.Prefix, name) && !skip(name) {
+					pt.Stacks = append(pt.Stacks, name)
+				}
+			}
+			all = append(all, pt)
+		}
+		return all
+	}
+	none := func(string) bool { return false }
+	manual := func(name string) bool { return set.IsManual(c.Prefix, name) }
+	f.Manual, f.Auto, f.Prune = patterns(set.Manual, none), patterns(set.Auto, manual), patterns(set.Prune, none)
+	now := a.now()
+	for _, win := range set.Windows {
+		f.Windows = append(f.Windows, protocol.Window{From: win.From, To: win.To, Zone: win.Zone, On: win.on(now)})
+	}
+	out.File = f
+	answer(w, http.StatusOK, out)
 }

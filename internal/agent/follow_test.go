@@ -1,9 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +18,7 @@ import (
 
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/run"
+	"github.com/dor1a/mizusaki/internal/status"
 )
 
 // follower is a host with a real checkout and a Docker that says each stack
@@ -22,6 +27,8 @@ type follower struct {
 	t               *testing.T
 	upstream, clone string
 	binds           map[string][]string // of each stack, under the host's directory
+	written         map[string][]string // the binds as the files have them, when not as in binds
+	gone            map[string]bool     // stacks whose container was removed by hand
 	api             *API
 }
 
@@ -29,7 +36,8 @@ func newFollower(t *testing.T) *follower {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	f := &follower{t: t, upstream: filepath.Join(t.TempDir(), "upstream"), clone: filepath.Join(t.TempDir(), "clone"), binds: map[string][]string{}}
+	f := &follower{t: t, upstream: filepath.Join(t.TempDir(), "upstream"), clone: filepath.Join(t.TempDir(), "clone"),
+		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}}
 	f.git(t.TempDir(), "init", "-q", "-b", "main", f.upstream)
 	f.commit(f.upstream, map[string]string{"h1/10-edge/docker-compose.yml": "a\n", "h1/50-apps/docker-compose.yml": "a\n", "h1/shared/x": "a\n"})
 	if err := os.Symlink("shared", filepath.Join(f.upstream, "h1/link")); err != nil {
@@ -84,10 +92,18 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 	case slices.Contains(args, "version"):
 		out = "5.7.1\n"
 	case args[0] == "ps":
-		out = strings.Join(stacks, "\n")
+		out = strings.Join(slices.DeleteFunc(slices.Clone(stacks), func(st string) bool { return f.gone[st] }), "\n")
+	case args[0] == "image":
+		out = `["registry.example.com/x@sha256:dig"]`
+	case args[0] == "events":
+		out = `{"Action":"die","Actor":{"Attributes":{"exitCode":"1","name":"x"}},"timeNano":1765414800000000000}` + "\n"
 	case args[0] == "inspect":
 		var list []string
 		for _, st := range stacks {
+			// One container asked for after --, or all.
+			if f.gone[st] || slices.Contains(args, "--") && args[len(args)-1] != st {
+				continue
+			}
 			list = append(list, fmt.Sprintf(`{"ID":%q,"Name":"/x","State":{"Status":"running","StartedAt":%q,"Health":{"Status":"healthy"}},"Config":{"Labels":{"com.docker.compose.project":%q,
 				"com.docker.compose.service":"web","com.docker.compose.config-hash":"h","com.docker.compose.project.working_dir":%q,"com.docker.compose.version":"5.7.1"}}}`,
 				st, time.Now().Add(time.Hour).Format(time.RFC3339), st, filepath.Join(f.clone, "h1", st)))
@@ -97,9 +113,13 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 		out = "web h\n"
 	default:
 		name := strings.Split(args[2], "/")[1]
+		list := f.binds[name]
+		if w, ok := f.written[name]; ok && slices.Contains(args, "--no-interpolate") {
+			list = w
+		}
 		var binds []string
-		for _, b := range f.binds[name] {
-			binds = append(binds, fmt.Sprintf(`{"type":"bind","source":%q}`, filepath.Join(dir, b)))
+		for i, b := range list {
+			binds = append(binds, fmt.Sprintf(`{"type":"bind","source":%q,"target":"/m%d"}`, filepath.Join(dir, b), i))
 		}
 		out = fmt.Sprintf(`{"name":%q,"services":{"web":{"restart":"always","volumes":[%s]}}}`, name, strings.Join(binds, ","))
 	}
@@ -134,6 +154,65 @@ func TestFollowLink(t *testing.T) {
 	f.api.fetch(context.Background())
 	if _, pending := f.report(); pending != "50-apps: h1/shared/x" {
 		t.Errorf("what a mounted link leads to changed: %q", pending)
+	}
+}
+
+// TestFollowValueInBind has a stack mount a directory that a value from .env
+// picks: no report or diff names it (R27).
+func TestFollowValueInBind(t *testing.T) {
+	f := newFollower(t)
+	f.commit(f.upstream, map[string]string{"h1/deploy/secretvalue/x": "a\n", "h1/deploy/fixed/y": "a\n"})
+	f.git(f.clone, "pull", "-q")
+	f.binds["50-apps"] = []string{"deploy/secretvalue", "deploy/fixed"}
+	f.written["50-apps"] = []string{"deploy/${TOKEN}", "deploy/fixed"}
+	f.commit(f.upstream, map[string]string{"h1/deploy/secretvalue/x": "b\n", "h1/deploy/fixed/y": "b\n"})
+	f.api.fetch(context.Background())
+	r, pending := f.report()
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("secretvalue")) {
+		t.Errorf("the report has the value: %s", data)
+	}
+	if pending != "50-apps: h1/deploy/fixed/y" {
+		t.Errorf("got %q", pending)
+	}
+	i := slices.IndexFunc(r.Stacks, func(st status.Stack) bool { return st.Name == "50-apps" })
+	if st := r.Stacks[i]; st.Sync != status.OutOfSync || st.Pending.Elsewhere != 1 {
+		t.Errorf("got %s, %+v", st.Sync, st.Pending)
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/stacks/50-apps/diff", nil)
+	req.Header.Set("Authorization", "Bearer "+strings.Repeat("t", 32))
+	req.Header.Set(protocol.VersionHeader, protocol.Version)
+	f.api.Handler().ServeHTTP(rec, req)
+	if body := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(body, "secretvalue") || !strings.Contains(body, "deploy/fixed/y") {
+		t.Errorf("the diff: %d %s", rec.Code, body)
+	}
+}
+
+// TestFollowFirstStack has Git give a host with no stack its first one.
+func TestFollowFirstStack(t *testing.T) {
+	f := newFollower(t)
+	f.git(f.upstream, "rm", "-q", "-r", "h1/10-edge", "h1/50-apps")
+	f.commit(f.upstream, map[string]string{".cd/mizusaki.json": `{"auto": ["h1/*"]}`})
+	f.git(f.clone, "pull", "-q")
+	if r, pending := f.report(); len(r.Stacks) != 0 || pending != "" {
+		t.Fatalf("at first: %+v, %q", r.Stacks, pending)
+	}
+	tip := f.commit(f.upstream, map[string]string{"h1/60-new/docker-compose.yml": "a\n"})
+	f.api.fetch(context.Background())
+	r, pending := f.report()
+	if pending != "60-new: h1/60-new/docker-compose.yml" || !r.Stacks[0].New || !r.Stacks[0].Auto {
+		t.Fatalf("got %q, %+v", pending, r.Stacks)
+	}
+	f.api.auto(context.Background())
+	if head := f.git(f.clone, "rev-parse", "HEAD"); head != tip {
+		t.Errorf("the checkout is at %s, not %s", head, tip)
+	}
+	if last, err := f.api.agent.history.Last("60-new"); err != nil || last == nil || last.User != AutoUser {
+		t.Errorf("the sync: %+v, %v", last, err)
 	}
 }
 

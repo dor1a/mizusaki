@@ -66,6 +66,10 @@ func New(cfg Config) (*Server, error) {
 		"took":  took,
 		"class": class,
 		"many":  many,
+		"id":    shortID,
+		"span":  func(a, b time.Time) string { return b.Sub(a).Round(time.Millisecond).String() },
+		"state": stateClass,
+		"text":  discordText,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -87,8 +91,14 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("GET /apps/{host}/{app}/status", s.appStatus)
 	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
 	app.HandleFunc("GET /apps/{host}/{app}/history", s.appHistory)
+	app.HandleFunc("GET /apps/{host}/{app}/services/{service}", s.service)
+	app.HandleFunc("GET /apps/{host}/{app}/services/{service}/detail", s.serviceDetail)
 	app.HandleFunc("POST /apps/{host}/{app}/sync", s.appSync)
 	app.HandleFunc("POST /apps/{host}/{app}/pause", s.appPause)
+	app.HandleFunc("GET /notifications", s.notifications)
+	app.HandleFunc("GET /notifications/{host}", s.hostMessages)
+	app.HandleFunc("GET /settings", s.settings)
+	app.HandleFunc("GET /settings/{host}", s.hostSettings)
 	// A POST from another site, which a signed-in browser would send with
 	// its cookie, is refused (R34).
 	guarded := http.NewCrossOriginProtection().Handler(app)
@@ -132,7 +142,11 @@ type page struct {
 	// or the one picked in the sidebar.
 	Hosts, Shown []string
 	Host, App    string
-	Notice       notice
+	// Service is the service a page is about.
+	Service string
+	Notice  notice
+	// Server is the server's part of the settings page.
+	Server *serverView
 }
 
 func (s *Server) newPage(r *http.Request, name, title string) page {
@@ -278,7 +292,7 @@ func notes(st status.Stack, services bool) []string {
 		list = append(list, "the last sync left it not as Git has it")
 	}
 	if p := st.Pending; p != nil {
-		what := many(len(p.Files), "file") + " changed in Git, not on the host yet"
+		what := many(len(p.Files)+p.Elsewhere, "file") + " changed in Git, not on the host yet"
 		if st.New {
 			what = "new in Git, not on the host yet"
 		}
@@ -353,6 +367,50 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "app-status", v)
 }
 
+// shortID is a container's or an image's ID as docker ps shows it.
+func shortID(id string) string {
+	id = strings.TrimPrefix(id, "sha256:")
+	return id[:min(12, len(id))]
+}
+
+// service shows what one service is wired to and what Docker says of it
+// (R35).
+func (s *Server) service(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	app, svc := r.PathValue("app"), r.PathValue("service")
+	p := s.newPage(r, "service", svc+" of "+app+" on "+a.Name)
+	p.Host, p.App, p.Service = a.Name, app, svc
+	s.render(w, http.StatusOK, "service", p)
+}
+
+// serviceView is the part of a service's page that loads again and again.
+type serviceView struct {
+	Host, App string
+	Service   protocol.Service
+	Err       string
+}
+
+func (s *Server) serviceDetail(w http.ResponseWriter, r *http.Request) {
+	a := s.agent(w, r)
+	if a == nil {
+		return
+	}
+	v := serviceView{Host: a.Name, App: r.PathValue("app")}
+	sv, err := a.Service(r.Context(), v.App, r.PathValue("service"))
+	switch {
+	case errors.Is(err, server.ErrNoStack):
+		v.Err = "There is no such application or service on this host."
+	case err != nil:
+		v.Err = err.Error()
+	default:
+		v.Service = sv
+	}
+	s.render(w, http.StatusOK, "service-detail", v)
+}
+
 // diffView is what Git has for an application and the host does not.
 type diffView struct {
 	Host, App string
@@ -360,11 +418,13 @@ type diffView struct {
 	Key   string
 	Files []diffFile
 	Cut   bool
-	Err   string
+	// Elsewhere is how many more files changed, not shown.
+	Elsewhere int
+	Err       string
 }
 
-func diffKey(text string) string {
-	sum := sha256.Sum256([]byte(text))
+func diffKey(d protocol.Diff) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s", d.Elsewhere, d.Text))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -382,11 +442,11 @@ func (s *Server) appDiff(w http.ResponseWriter, r *http.Request) {
 		// The part above it says so.
 	case err != nil:
 		v.Err = err.Error()
-	case r.URL.Query().Get("have") == diffKey(d.Text):
+	case r.URL.Query().Get("have") == diffKey(d):
 		w.WriteHeader(http.StatusNoContent)
 		return
 	default:
-		v.Key, v.Files, v.Cut = diffKey(d.Text), parseDiff(d.Text), d.Cut
+		v.Key, v.Files, v.Cut, v.Elsewhere = diffKey(d), parseDiff(d.Text), d.Cut, d.Elsewhere
 	}
 	s.render(w, http.StatusOK, "app-diff", v)
 }

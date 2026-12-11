@@ -14,7 +14,7 @@ import (
 // Version goes up when a message changes so that the other side would
 // misread it. Each side sends its own in VersionHeader and refuses another.
 const (
-	Version       = "3"
+	Version       = "4"
 	VersionHeader = "Mizusaki-Protocol"
 )
 
@@ -26,6 +26,11 @@ const (
 	PathSync    = "/api/v1/stacks/{stack}/sync"
 	PathHistory = "/api/v1/stacks/{stack}/history"
 	PathPause   = "/api/v1/stacks/{stack}/pause"
+	// PathService also takes the name of a service.
+	PathService = "/api/v1/stacks/{stack}/services/{service}"
+	// PathMessages answers Messages, and PathSettings Settings.
+	PathMessages = "/api/v1/messages"
+	PathSettings = "/api/v1/settings"
 )
 
 // SyncRequest asks an agent to sync one stack. It answers 202 with the
@@ -89,6 +94,143 @@ type Diff struct {
 	Text string `json:"text"`
 	// Cut is set when Text ends before the diff does.
 	Cut bool `json:"cut,omitempty"`
+	// Elsewhere is how many files changed that Text leaves out: a value from
+	// an .env file can pick where they are (R27).
+	Elsewhere int `json:"elsewhere,omitempty"`
+}
+
+// Service is one service as its files have it in Git and as Docker runs it
+// (R35). It holds no value of a variable, no log and nothing a health check
+// printed: they can hold values from .env files (R27). Paths in the host's
+// directory are from it.
+type Service struct {
+	Stack string `json:"stack"`
+	Name  string `json:"name"`
+	// Image is as written, its variables left as ${...}.
+	Image string `json:"image,omitempty"`
+	// EnvFiles are where the values come from: the host's env file for the
+	// variables of the files, and the service's own env_file entries.
+	EnvFiles []EnvFile `json:"env_files,omitempty"`
+	// Variables are the names of the variables its files use, Environment
+	// the names it sets in its containers.
+	Variables   []string    `json:"variables,omitempty"`
+	Environment []string    `json:"environment,omitempty"`
+	Mounts      []Mount     `json:"mounts,omitempty"`
+	Ports       []string    `json:"ports,omitempty"`
+	Networks    []string    `json:"networks,omitempty"`
+	Containers  []Container `json:"containers"`
+	// Err is why part of it could not be read.
+	Err string `json:"error,omitempty"`
+}
+
+// EnvFile is a file a service takes values from.
+type EnvFile struct {
+	Path string `json:"path"`
+	// Host is set for the env file of the variables in the files.
+	Host     bool `json:"host,omitempty"`
+	Optional bool `json:"optional,omitempty"`
+	// Missing is set when it is not there.
+	Missing bool `json:"missing,omitempty"`
+}
+
+// Mount is one of a service's mounts, as written.
+type Mount struct {
+	Type     string `json:"type"`
+	Source   string `json:"source,omitempty"`
+	Target   string `json:"target"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+	// Tracked is how many files Git tracks in a bind, and Changed how many
+	// of them changed since its container started; -1 when not known.
+	Tracked int `json:"tracked"`
+	Changed int `json:"changed"`
+}
+
+// Container is what Docker says of one container of a service.
+type Container struct {
+	ID         string    `json:"id"`
+	State      string    `json:"state"`
+	ExitCode   int       `json:"exit_code"`
+	OOMKilled  bool      `json:"oom_killed,omitempty"`
+	Restarts   int       `json:"restarts"`
+	StartedAt  time.Time `json:"started_at,omitzero"`
+	FinishedAt time.Time `json:"finished_at,omitzero"`
+	Health     string    `json:"health,omitempty"`
+	Checks     []Check   `json:"checks,omitempty"`
+	// Image is the ID of its image, Digest the one it was pulled by.
+	Image  string  `json:"image"`
+	Digest string  `json:"digest,omitempty"`
+	Events []Event `json:"events,omitempty"`
+}
+
+// Check is one run of a health check, without what it printed.
+type Check struct {
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	ExitCode int       `json:"exit_code"`
+}
+
+// Event is one of die, oom, restart and health_status, the last with its
+// status.
+type Event struct {
+	Time     time.Time `json:"time"`
+	Action   string    `json:"action"`
+	ExitCode *int      `json:"exit_code,omitempty"`
+}
+
+// Messages are the messages an agent made for Discord, the newest first.
+type Messages struct {
+	// Discord is set when the host sends them. Without a webhook they are
+	// only kept.
+	Discord bool              `json:"discord"`
+	List    []history.Message `json:"list"`
+}
+
+// Settings are how an agent is set up, and the settings in Git it follows
+// (R43). They hold no token, no secret and no webhook address.
+type Settings struct {
+	Agent   string `json:"agent"`
+	Compose string `json:"compose,omitempty"`
+	Dir     string `json:"dir"`
+	// EnvFile is "" for the .env in each stack's directory.
+	EnvFile string `json:"env_file,omitempty"`
+	Data    string `json:"data"`
+	// Branch is the branch followed, "" when the agent looks at the checkout
+	// as it is.
+	Branch string `json:"branch,omitempty"`
+	// Poll is how often the agent fetches and looks at its stacks.
+	Poll    string       `json:"poll,omitempty"`
+	Discord bool         `json:"discord"`
+	WebURL  string       `json:"web_url,omitempty"`
+	File    SettingsFile `json:"file"`
+}
+
+// SettingsFile is the settings file in Git as the agent read it.
+type SettingsFile struct {
+	Path string `json:"path"`
+	// Commit is the commit it was read from, "" for the checkout's work tree.
+	Commit string `json:"commit,omitempty"`
+	// Err is why it cannot be read; nothing below is set then.
+	Err     string    `json:"error,omitempty"`
+	Manual  []Pattern `json:"manual,omitempty"`
+	Auto    []Pattern `json:"auto,omitempty"`
+	Prune   []Pattern `json:"prune,omitempty"`
+	Windows []Window  `json:"windows,omitempty"`
+}
+
+// Pattern is a pattern of <host directory>/<stack> and the stacks of the host
+// it matches.
+type Pattern struct {
+	Pattern string   `json:"pattern"`
+	Stacks  []string `json:"stacks,omitempty"`
+}
+
+// Window is a time of day in which no automatic sync starts, and whether it
+// is on.
+type Window struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+	Zone string `json:"zone"`
+	On   bool   `json:"on"`
 }
 
 // Error is the body of an answer that is not a success.

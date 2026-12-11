@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/buildinfo"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/protocol"
@@ -78,6 +79,23 @@ type API struct {
 	// noted is why automatic syncs did not run, as last logged.
 	autoMu sync.Mutex
 	noted  string
+
+	// teller keeps the messages and sends them to Discord when the host has
+	// a webhook (M5).
+	teller *teller
+	// setup is how the agent is set up, for the settings page (R43).
+	setup protocol.Settings
+	// watchMu is held while watch looks. watches are what it last found
+	// wrong with each stack, fine the commit of the checkout each last ran
+	// as it has it, and cleared the failed sync of each it was right after,
+	// all read from the history once; hostWatch is the same as watches for
+	// the host as a whole.
+	watchMu    sync.Mutex
+	watches    map[string]*history.Watch
+	fine       map[string]string
+	cleared    map[string]string
+	hostWatch  *history.Watch
+	hostLoaded bool
 }
 
 // NewAPI returns the API of a. The server has to send token.
@@ -85,29 +103,51 @@ func NewAPI(a *Agent, c Config, token string, log *slog.Logger) (*API, error) {
 	if len(token) < MinTokenLength {
 		return nil, fmt.Errorf("MIZUSAKI_AGENT_TOKEN must be at least %d characters; `openssl rand -hex 32` makes one", MinTokenLength)
 	}
+	s := &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit, syncLimit: syncLimit, teller: newTeller(c),
+		watches: map[string]*history.Watch{}, fine: map[string]string{}, cleared: map[string]string{}}
+	s.setup = protocol.Settings{Agent: buildinfo.Version, Dir: c.Dir, EnvFile: c.EnvFile, Data: c.Data, Discord: c.Webhook != "", WebURL: c.WebURL}
+	if c.Repo != "" {
+		s.setup.Branch = c.Branch
+	}
+	if c.Poll > 0 {
+		s.setup.Poll = c.Poll.String()
+	}
 	// A sync that was running when the agent last stopped did not end.
 	if a != nil {
-		if err := a.history.Interrupted(a.now()); err != nil {
+		s.load()
+		ended, err := a.history.Interrupted(a.now())
+		if err != nil {
 			log.Error("history", "err", err)
 		}
+		s.tellInterrupted(ended)
 	}
-	return &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit, syncLimit: syncLimit}, nil
+	return s, nil
 }
 
 // Follow fetches from Git on schedule until ctx ends, and after each fetch
-// syncs the stacks the host syncs on its own (R36).
+// syncs the stacks the host syncs on its own (R36). Then it looks for stacks
+// that drifted, and sends what there is to tell Discord (M5).
 func (s *API) Follow(ctx context.Context) {
-	if s.agent.source == nil {
-		return
+	if s.teller.post != nil {
+		sent := make(chan struct{})
+		go func() {
+			defer close(sent)
+			s.send(ctx)
+		}()
+		// What was left to send is logged before the agent stops.
+		defer func() { <-sent }()
 	}
 	for {
-		// What Git has now is not known after a failed fetch: a commit that
-		// makes a stack manual only may be waiting there.
-		if s.fetch(ctx) == nil {
-			s.auto(ctx)
-		} else {
-			s.note("no automatic sync after a fetch that failed")
+		if s.agent.source != nil {
+			// What Git has now is not known after a failed fetch: a commit
+			// that makes a stack manual only may be waiting there.
+			if s.fetch(ctx) == nil {
+				s.auto(ctx)
+			} else {
+				s.note("no automatic sync after a fetch that failed")
+			}
 		}
+		s.watch()
 		select {
 		case <-ctx.Done():
 			return
@@ -210,6 +250,9 @@ func (s *API) Handler() http.Handler {
 	api.HandleFunc("POST "+protocol.PathSync, s.sync)
 	api.HandleFunc("GET "+protocol.PathHistory, s.history)
 	api.HandleFunc("POST "+protocol.PathPause, s.pause)
+	api.HandleFunc("GET "+protocol.PathService, s.service)
+	api.HandleFunc("GET "+protocol.PathMessages, s.messages)
+	api.HandleFunc("GET "+protocol.PathSettings, s.settingsAnswer)
 	mux := http.NewServeMux()
 	httpd.Health(mux)
 	mux.Handle("/", s.guard(api))
@@ -340,6 +383,10 @@ func (s *API) finish(run history.Run, lock *os.File, fetch func(context.Context)
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), s.syncLimit)
 	defer cancel()
+	var since string
+	if d, err := s.agent.history.Deployed(run.Stack); err == nil && d != nil {
+		since = d.Commit
+	}
 	s.agent.deploy(withLock(ctx, lock), &run, fetch)
 	if err := s.agent.history.Put(run); err != nil {
 		s.log.Error("history", "err", err)
@@ -347,6 +394,9 @@ func (s *API) finish(run history.Run, lock *os.File, fetch func(context.Context)
 	s.running.Store(nil)
 	s.stale.Store(true)
 	s.log.Info("sync ended", "stack", run.Stack, "user", run.User, "result", run.Result, "err", run.Err, "recreated", run.Recreated)
+	told, cancel := context.WithTimeout(context.Background(), statusLimit)
+	defer cancel()
+	s.tellSync(told, run, since)
 	return run
 }
 
@@ -419,12 +469,13 @@ func (s *API) diff(w http.ResponseWriter, req *http.Request) {
 		d := protocol.Diff{From: r.Checkout.Commit, To: r.Checkout.Commit}
 		if st.Pending != nil {
 			d.From, d.To = r.Source.Base, r.Source.Commit
-			text, err := s.agent.source.Diff(req.Context(), d.From, d.To, st.Pending.Paths)
+			text, err := s.agent.source.Diff(req.Context(), d.From, d.To, st.Pending.Files)
 			if err != nil {
 				fail(w, http.StatusServiceUnavailable, err.Error())
 				return
 			}
 			d.Text, d.Cut = cut(text, maxDiff)
+			d.Elsewhere = st.Pending.Elsewhere
 		}
 		answer(w, http.StatusOK, d)
 		return

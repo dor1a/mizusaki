@@ -78,6 +78,9 @@ unbreak) # and then fixes it
 kill) # someone removes a container of this host's 50-apps by hand
   docker rm -f "$(docker ps -q --filter label=com.docker.compose.project=50-apps | head -1)" > /dev/null
   ;;
+gone) # someone removes the container of this host's 20-datastore db by hand
+  docker rm -f "$(docker ps -q --filter label=com.docker.compose.project=20-datastore --filter label=com.docker.compose.service=db)" > /dev/null
+  ;;
 drop) # someone removes the helper service from beta's 50-apps in Git
   work
   sed -i '/^  helper:/,$d' 50-apps/docker-compose.yml
@@ -113,7 +116,7 @@ orphan) # a service is gone from the files and its container still runs
   docker compose --progress quiet -p 50-apps -f /tmp/former.yml up -d
   ;;
 *)
-  echo "use change, new, pull, up, file, orphan, rules, broken, unbreak, kill, drop, window, nowindow, env, envfix, dirty or clean" >&2
+  echo "use change, new, pull, up, file, orphan, rules, broken, unbreak, kill, gone, drop, window, nowindow, env, envfix, dirty or clean" >&2
   exit 1
   ;;
 esac

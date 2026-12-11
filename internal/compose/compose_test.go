@@ -3,6 +3,7 @@ package compose
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -43,7 +44,8 @@ func TestProject(t *testing.T) {
 	want := Project{Name: "50-apps", Services: []Service{
 		{Name: "many", Hash: "aa", Scale: 3},
 		{Name: "scaled", Hash: "bb", Scale: 0},
-		{Name: "web", Hash: "cc", Restart: "unless-stopped", Scale: 1, Binds: []string{"/docker/compose/50-apps/web"}, Labels: map[string]string{"a": "b"}},
+		{Name: "web", Hash: "cc", Restart: "unless-stopped", Scale: 1, Binds: []string{"/docker/compose/50-apps/web"}, Labels: map[string]string{"a": "b"},
+			Mounts: []Mount{{"bind", "/docker/compose/50-apps/web", "/w"}, {"volume", "data", "/d"}}},
 	}}
 	if !reflect.DeepEqual(p, want) {
 		t.Errorf("got %+v", p)
@@ -112,8 +114,11 @@ func TestStacks(t *testing.T) {
 	if want := []string{"00-host", "50-apps", "99-wiki.md"}; err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %q, %v", got, err)
 	}
-	if _, err := (&Client{Dir: t.TempDir()}).Stacks(); err == nil {
-		t.Error("no stacks is no error")
+	if got, err := (&Client{Dir: t.TempDir()}).Stacks(); err != nil || len(got) != 0 {
+		t.Errorf("no stacks: %q, %v", got, err)
+	}
+	if _, err := (&Client{Dir: filepath.Join(t.TempDir(), "none")}).Stacks(); err == nil {
+		t.Error("a directory that is not there is no error")
 	}
 }
 
@@ -125,5 +130,61 @@ func TestArgs(t *testing.T) {
 	c.EnvFile = "/docker/compose/.env"
 	if got, want := c.Args("50-apps", "config"), []string{"compose", "--env-file", "/docker/compose/.env", "-f", "./50-apps/docker-compose.yml", "config"}; !slices.Equal(got, want) {
 		t.Errorf("with an env file: got %q, want %q", got, want)
+	}
+}
+
+func TestWritten(t *testing.T) {
+	answers := map[string]string{
+		"compose -f ./50-apps/docker-compose.yml config --no-interpolate --format json": `{"name":"50-apps","services":{"web":{
+			"command":["sh","-c","echo $${HOME} ${TOKEN}"],
+			"env_file":[{"path":"/c/h1/.env.web","required":true},{"path":"/c/h1/50-apps/${TOKEN}.env","required":false}],
+			"environment":{"FROM_ENV":"${TOKEN}","PLAIN":"hello"},
+			"image":"busybox:${TAG}",
+			"networks":{"front":null},
+			"ports":["${PORT}:80",{"target":9000,"published":"9000","protocol":"udp","host_ip":"127.0.0.1"}],
+			"volumes":[{"type":"bind","source":"/c/h1/50-apps/config","target":"/etc/app","read_only":true},
+				{"type":"bind","source":"/c/h1/deploy/${TOKEN}","target":"/x"},
+				{"type":"volume","source":"${DATA_DIR}","target":"/data"},
+				{"type":"tmpfs","target":"/tmp"}]},
+			"list":{"environment":["A=1","B"],"networks":["back"],"labels":{"x":"$OTHER and $$NOT"}}}}`,
+	}
+	got, err := fake(t, "", answers).Written(context.Background(), "50-apps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Written{
+		"web": {Image: "busybox:${TAG}",
+			EnvFiles:    []EnvFile{{"/c/h1/.env.web", true}, {"/c/h1/50-apps/${TOKEN}.env", false}},
+			Environment: []string{"FROM_ENV", "PLAIN"},
+			Variables:   []string{"DATA_DIR", "PORT", "TAG", "TOKEN"},
+			Volumes: []Volume{{"bind", "/c/h1/50-apps/config", "/etc/app", true}, {"bind", "/c/h1/deploy/${TOKEN}", "/x", false},
+				{"volume", "${DATA_DIR}", "/data", false}, {"tmpfs", "", "/tmp", false}},
+			Ports:    []string{"${PORT}:80", "127.0.0.1:9000:9000/udp"},
+			Networks: []string{"front"}},
+		"list": {Environment: []string{"A", "B"}, Variables: []string{"OTHER"}, Networks: []string{"back"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v", got)
+	}
+	if strings.Contains(fmt.Sprint(got), "hello") {
+		t.Error("a value is kept")
+	}
+	literal, err := fake(t, "", answers).Literal(context.Background(), "50-apps")
+	if err != nil || !reflect.DeepEqual(literal, map[string]bool{"/c/h1/50-apps/config": true}) {
+		t.Errorf("literal %v, %v", literal, err)
+	}
+}
+
+func TestVariables(t *testing.T) {
+	for text, want := range map[string][]string{
+		"":                     nil,
+		"$":                    nil,
+		"a $$b $$$C":           {"C"},
+		"${A:-x} ${B?err} $C1": {"A", "B", "C1"},
+		"$1 ${} $_x":           {"_x"},
+	} {
+		if got := Variables(text); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %q", text, got)
+		}
 	}
 }

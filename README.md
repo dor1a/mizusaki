@@ -9,7 +9,7 @@
 </div>
 
 > [!NOTE]
-> This is a draft. The web UI shows the state of every host's stacks and syncs one by hand. Automatic sync is not there yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
+> This is a draft. The web UI shows the state of every host's stacks and what each service is wired to, syncs one by hand, lists what the agents told Discord, and shows how everything is set up; the agents sync the stacks listed for it on their own. It has not run on a real host yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
 
 ## What it will do
 
@@ -19,7 +19,7 @@
 - Notices changes to mounted configuration files, not only to the Compose file, since `docker compose up` alone does not.
 - Syncs by hand or on its own, with self-heal, prune (off by default), sync windows that keep it out of the way of scheduled work, a history of what it deployed, and rollback.
 - Judges containers without a health check by how long they keep running, whether they restart, and how they exit.
-- Runs a small agent on each Docker host and a server that holds the web UI and the Discord notifications. The server keeps no state of its own: what to deploy lives in Git, and the deploy history lives with the agents, so a second server can run next to the first.
+- Runs a small agent on each Docker host and a server that holds the web UI. The server keeps no state of its own: what to deploy lives in Git, and the deploy history lives with the agents, so a second server can run next to the first. Each agent sends its own Discord messages.
 
 ## With hikifune
 
@@ -43,20 +43,32 @@ Stacks that stay manual, such as the VPN and the agents themselves, are listed i
 
 ```json
 {
-  "manual": ["*/00-host", "*/02-socket"]
+  "manual": ["*/00-host", "*/02-socket"],
+  "auto": ["web1/*"],
+  "prune": ["web1/50-apps"],
+  "windows": [{"from": "00:50", "to": "01:30", "zone": "Asia/Seoul"}]
 }
 ```
+
+The stacks under `auto` are synced by their agent after each fetch, one at a time in the order of their tiers, and are put back as Git has them when someone changes them by hand. A sync that failed is not tried again on its own for the same commit. `prune` removes the containers of services gone from Git, and no automatic sync starts within `windows`. The automatic sync of an application can be paused from its page. A sync is refused while the env file lacks a key its example (`.env.example`) lists.
+
+With `MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL` set, an agent tells Discord of an automatic sync that brought in a commit or recreated a container, and of any sync that failed or left the stack still not as Git has it. It also tells of a stack that stays drifted from Git, unhealthy or unreadable for two polls in a row, and again once it is back. A message names the host, the application, the commits and the services, never a value from an `.env` file. Each agent keeps its last 200 messages, with a webhook or without one, and the Notifications page lists them with what became of each: sent, waiting, or not sent and why.
+
+The Settings page shows how each agent is set up and what `.cd/mizusaki.json` says, with the applications on the host each pattern applies to and whether a sync window is on now. An application only Git has so far is listed too, and an `auto` pattern leaves out one that `manual` also matches, as the sync does. It is read only: the settings change with a commit in Git, and no token, secret or webhook address shows there.
+
+A service's name opens what it is wired to, as written in Git with its variables left as `${...}`: its env files, the names of the variables it uses, its mounts with how many of their files Git tracks and how many changed since it started, its ports and its networks. Below that are its containers as Docker has them: the state, exit code, restarts, health checks, image digest and the events of the last day. Logs stay on the host, and the page gives the `docker logs` command for each container.
 
 To try it on one machine, with two throwaway Docker hosts that run inside containers:
 
 ```sh
-make local                # then open http://127.0.0.1:7787
+make local                # then open http://127.0.0.1:7787; Notifications shows what Discord gets
 make local-alpha-change   # a change to a stack of alpha arrives in Git
 make local-alpha-pull     # someone pulls it on alpha
 make local-alpha-up       # someone brings the stacks up
 make local-beta-rules     # a change to a file beta's 40-monitoring mounts
 make local-alpha-broken   # an image that does not exist, for a sync that fails
 make local-alpha-dirty    # an uncommitted edit, which a sync refuses
+make local-alpha-gone     # a container removed by hand, which Discord hears of
 make local-down
 ```
 
@@ -119,6 +131,9 @@ Both binaries read their settings from environment variables. [.env.example](.en
 | `MIZUSAKI_AGENT_DATA` | `/data` | Where the agent keeps its own copy of the repository. The user the agent runs as has to be able to write there |
 | `MIZUSAKI_AGENT_CLONE_DIR` | `MIZUSAKI_AGENT_DIR` with symlinks resolved | The same directory by its path in the clone. Set it in a container, which cannot see that a mounted directory is a symlink on the host |
 | `MIZUSAKI_AGENT_ENV_FILE` | | An env file in `MIZUSAKI_AGENT_DIR` that Compose takes the values of variables from for every stack (`--env-file`), such as `.env` for one shared file, so no stack needs a link to it. Empty: the `.env` in each stack's directory |
+| `MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL` | | The Discord webhook the agent tells of syncs and drift. It holds a token, so keep it with the secrets. Empty: the messages show on the Notifications page only |
+| `MIZUSAKI_AGENT_DISCORD_AVATAR_URL` | | The image the messages show. Empty: the one set on the webhook |
+| `MIZUSAKI_AGENT_WEB_URL` | | Where the web UI shows this host's applications, such as `https://cd.example.com/apps/web1`. A message links to its application there |
 | `MIZUSAKI_AGENT_COMPOSE_ENV` | | Names of variables to pass on to Compose from the agent's environment, separated by commas, for Compose files that read one your shell exports. Besides these, Compose gets only what the docker command needs: `PATH`, `HOME`, `PWD` and the `DOCKER_*` variables that say where Docker is |
 
 A listen address is `host:port`, and the port must be a number from 1 to 65535. The server's image has no `/etc/services` to look up a port name such as `http-alt` in. Port 0 is refused as well, since the `healthcheck` command probes the port written in the address.

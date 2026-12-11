@@ -20,6 +20,8 @@
   <a class="brand" href="/"><img src="{{asset "favicon.svg"}}" alt="" width="28" height="28"><span>mizusaki</span></a>
   <nav class="side-nav" aria-label="Pages">
     <a href="/"{{if and (eq .Page "home") (not .Host)}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 8 12 12.5 3.5 8z"/><path d="M3.5 12 12 16.5 20.5 12M3.5 16 12 20.5 20.5 16"/></svg>Applications</a>
+    <a href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Notifications</a>
+    <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</a>
   </nav>
   <nav class="side-hosts" aria-label="Hosts">
     <h3>Hosts</h3>
@@ -92,9 +94,9 @@
     <td class="muted">{{if .Services}}{{len .Services}}{{end}}</td>
     <td class="notes">{{range .Notes}}<div>{{.}}</div>{{end}}{{if .More}}<div>and {{.More}} more</div>{{end}}</td>
   </tr>
-  {{if $.Expand}}{{range .Services}}
+  {{$app := .Name}}{{if $.Expand}}{{range .Services}}
   <tr class="sub">
-    <td><div class="name">{{.Name}}</div></td>
+    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg $app}}/services/{{seg .Name}}">{{.Name}}</a></div></td>
     <td>{{template "badge" .Sync}}</td>
     <td>{{template "badge" .Health}}</td>
     <td></td>
@@ -163,7 +165,7 @@
   <tbody>
   {{range .Stack.Services}}
   <tr>
-    <td><div class="name">{{.Name}}</div></td>
+    <td><div class="name"><a href="/apps/{{seg $.Host}}/{{seg $.Stack.Name}}/services/{{seg .Name}}">{{.Name}}</a></div></td>
     <td>{{template "badge" .Sync}}</td>
     <td>{{template "badge" .Health}}</td>
     <td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td>
@@ -189,6 +191,59 @@
 {{end}}
 {{- end}}
 
+{{define "service" -}}
+{{template "top" .}}
+<p class="crumb"><a href="/?host={{.Host}}">{{.Host}}</a> / <a href="/apps/{{seg .Host}}/{{seg .App}}">{{.App}}</a></p>
+<h1 class="title">{{.Service}}</h1>
+<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/services/{{seg .Service}}/detail" hx-trigger="load, every 10s" hx-sync="this:drop"><p class="muted">Asking {{.Host}}…</p></div>
+{{template "bottom" .}}
+{{- end}}
+
+{{define "service-detail" -}}
+{{if .Err}}<p class="msg bad">{{.Err}}</p>{{else}}{{with .Service}}
+{{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
+<h2 class="section-title">As written in Git</h2>
+<p class="muted small">Variables stay as <code>${...}</code>. No value leaves the host.</p>
+<div class="table-scroll"><table class="list facts">
+  <tbody>
+  <tr><th scope="row">Image</th><td>{{if .Image}}<code>{{.Image}}</code>{{else}}<span class="muted">built here</span>{{end}}</td></tr>
+  <tr><th scope="row">Env files</th><td>{{range .EnvFiles}}<div><code>{{.Path}}</code>{{if .Host}} <span class="tag" title="Compose takes the values of the variables in the files from it">variables</span>{{else}} <span class="tag" title="Its values go into the containers">env_file</span>{{end}}{{if .Optional}} <span class="tag">optional</span>{{end}}{{if .Missing}} <span class="tag warn">not there</span>{{end}}</div>{{end}}</td></tr>
+  <tr><th scope="row">Variables it uses</th><td>{{range .Variables}}<code>{{.}}</code> {{else}}<span class="muted">none</span>{{end}}</td></tr>
+  <tr><th scope="row">Environment it sets</th><td>{{range .Environment}}<code>{{.}}</code> {{else}}<span class="muted">none</span>{{end}}</td></tr>
+  <tr><th scope="row">Ports</th><td>{{range .Ports}}<div><code>{{.}}</code></div>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  <tr><th scope="row">Networks</th><td>{{range .Networks}}<code>{{.}}</code> {{else}}<span class="muted">the default</span>{{end}}</td></tr>
+  </tbody>
+</table></div>
+{{if .Mounts}}
+<h2 class="section-title">Mounts</h2>
+<div class="table-scroll"><table class="list">
+  <thead><tr><th>Type</th><th>Source</th><th>Target</th><th>Git tracks</th><th>Changed since it started</th></tr></thead>
+  <tbody>{{range .Mounts}}
+  <tr><td>{{.Type}}{{if .ReadOnly}} <span class="tag">read only</span>{{end}}</td><td>{{with .Source}}<code>{{.}}</code>{{end}}</td><td><code>{{.Target}}</code></td>
+    <td>{{if ge .Tracked 0}}{{many .Tracked "file"}}{{else}}<span class="muted">-</span>{{end}}</td>
+    <td>{{if gt .Changed 0}}<span class="badge warn">{{many .Changed "file"}}</span>{{else if eq .Changed 0}}none{{else}}<span class="muted">-</span>{{end}}</td></tr>
+  {{end}}</tbody>
+</table></div>
+{{end}}
+<h2 class="section-title">Containers</h2>
+{{range .Containers}}
+<div class="card container">
+  <div class="summary"><code title="{{.ID}}">{{id .ID}}</code> <span class="badge {{if eq .State "running"}}good{{else}}bad{{end}}">{{.State}}</span>{{with .Health}} <span class="badge {{if eq . "healthy"}}good{{else if eq . "starting"}}busy{{else}}bad{{end}}">{{.}}</span>{{end}}{{if .OOMKilled}} <span class="badge bad">ran out of memory</span>{{end}}</div>
+  <div class="table-scroll"><table class="list facts">
+    <tbody>
+    <tr><th scope="row">Started</th><td>{{if not .StartedAt.IsZero}}<span title="{{local .StartedAt}}">{{ago .StartedAt}}</span>{{end}}{{if .Restarts}} · restarted {{many .Restarts "time"}}{{end}}</td></tr>
+    {{if ne .State "running"}}<tr><th scope="row">Ended</th><td>{{if not .FinishedAt.IsZero}}<span title="{{local .FinishedAt}}">{{ago .FinishedAt}}</span>, {{end}}exit code {{.ExitCode}}</td></tr>{{end}}
+    <tr><th scope="row">Image</th><td><code title="{{.Image}}">{{id .Image}}</code>{{with .Digest}} · pulled as <code title="{{.}}">sha256:{{id .}}</code>{{end}}</td></tr>
+    {{if .Checks}}<tr><th scope="row">Health checks</th><td>{{range .Checks}}<div><span title="{{local .Start}}">{{ago .Start}}</span>: exit code {{.ExitCode}}, took {{span .Start .End}}</div>{{end}}</td></tr>{{end}}
+    <tr><th scope="row">Events, last day</th><td>{{range .Events}}<div><span title="{{local .Time}}">{{ago .Time}}</span>: {{.Action}}{{with .ExitCode}}, exit code {{.}}{{end}}</div>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted small">Its logs and what its health checks printed stay on the host. To read them there: <code>docker logs {{id .ID}}</code></p>
+</div>
+{{else}}<div class="card empty">No container of this service is on the host.</div>{{end}}
+{{end}}{{end}}
+{{- end}}
+
 {{define "app-diff" -}}
 <div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff?have={{.Key}}" hx-trigger="every 10s" hx-swap="outerHTML" hx-sync="this:drop">
 {{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
@@ -200,6 +255,7 @@
 </section>
 {{end}}
 {{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
+{{with .Elsewhere}}<p class="muted">{{many . "more file"}} changed too. They are not shown: a value from an env file can say where they are.</p>{{end}}
 </div>
 {{- end}}
 

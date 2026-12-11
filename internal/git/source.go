@@ -49,8 +49,9 @@ type Pending struct {
 	// Commits are the newest first.
 	Commits []Commit `json:"commits,omitempty"`
 	Files   []string `json:"files"`
-	// Paths are the paths looked at, from the top of the repository.
-	Paths []string `json:"-"`
+	// Elsewhere is how many more changed at paths that are only counted: a
+	// value from an .env file can pick them (R27). A diff is of the Files.
+	Elsewhere int `json:"elsewhere,omitempty"`
 }
 
 func (s *Source) copyDir() string { return filepath.Join(s.Dir, "repo.git") }
@@ -162,18 +163,48 @@ func (s *Source) Count(ctx context.Context, from, tip string) (int, error) {
 	return n, err
 }
 
-// Pending returns what changed at paths from one commit to another. The paths
-// are from the top of the repository.
-func (s *Source) Pending(ctx context.Context, from, tip string, paths []string) (Pending, error) {
-	p := Pending{Paths: paths}
-	out, err := s.git(ctx, slices.Concat([]string{"diff", "--name-only", "--no-renames", "-z", from, tip, "--"}, paths)...)
+// Pending returns what changed at paths from one commit to another: the
+// files by name, and how many there are at the paths only counted, which can
+// be under the others. The paths are from the top of the repository.
+func (s *Source) Pending(ctx context.Context, from, tip string, paths, counted []string) (Pending, error) {
+	var p Pending
+	changed := func(paths []string) ([]string, error) {
+		out, err := s.git(ctx, slices.Concat([]string{"diff", "--name-only", "--no-renames", "-z", from, tip, "--"}, paths)...)
+		return fields(out), err
+	}
+	files, err := changed(paths)
 	if err != nil {
 		return p, err
 	}
-	if p.Files = fields(out); len(p.Files) == 0 {
+	// A counted path inside a named one takes what is under it out of the
+	// names.
+	var inside []string
+	for _, c := range counted {
+		if slices.ContainsFunc(paths, func(n string) bool { return strings.HasPrefix(c, n+"/") }) {
+			inside = append(inside, c)
+		}
+	}
+	for _, f := range files {
+		if !slices.ContainsFunc(inside, func(dir string) bool { return f == dir || strings.HasPrefix(f, dir+"/") }) {
+			p.Files = append(p.Files, f)
+		}
+	}
+	if len(counted) > 0 {
+		// Without a path, git diff would look at the whole tree.
+		others, err := changed(counted)
+		if err != nil {
+			return p, err
+		}
+		for _, f := range others {
+			if !slices.Contains(p.Files, f) {
+				p.Elsewhere++
+			}
+		}
+	}
+	if len(p.Files) == 0 && p.Elsewhere == 0 {
 		return p, nil
 	}
-	out, err = s.git(ctx, slices.Concat([]string{"log", "-z", "--format=%H%x1f%an%x1f%cI%x1f%s", from + ".." + tip, "--"}, paths)...)
+	out, err := s.git(ctx, slices.Concat([]string{"log", "-z", "--format=%H%x1f%an%x1f%cI%x1f%s", from + ".." + tip, "--"}, paths, counted)...)
 	if err != nil {
 		return p, err
 	}
@@ -191,8 +222,12 @@ func (s *Source) Pending(ctx context.Context, from, tip string, paths []string) 
 	return p, nil
 }
 
-// Diff is the text of what Pending lists.
+// Diff is the text of what changed at paths, such as the Files of a Pending.
+// No path is no text, not the whole tree.
 func (s *Source) Diff(ctx context.Context, from, tip string, paths []string) (string, error) {
+	if len(paths) == 0 {
+		return "", nil
+	}
 	return s.git(ctx, slices.Concat([]string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", from, tip, "--"}, paths)...)
 }
 

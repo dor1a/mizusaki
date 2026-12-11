@@ -64,8 +64,15 @@ type Service struct {
 	// Scale is how many containers the service has.
 	Scale int
 	// Binds are the absolute sources of its bind mounts.
-	Binds  []string
+	Binds []string
+	// Mounts are all of its mounts, binds among them.
+	Mounts []Mount
 	Labels map[string]string
+}
+
+// Mount is one of a service's volumes: a bind, a volume or a tmpfs.
+type Mount struct {
+	Type, Source, Target string
 }
 
 // Project is a stack as Compose reads it.
@@ -124,7 +131,8 @@ var stackName = regexp.MustCompile(`^[0-9][0-9]-`)
 func IsStack(name string) bool { return stackName.MatchString(name) }
 
 // Stacks lists the stacks in Dir in the order they are brought up: the
-// directories that start with a two-digit tier and hold a Compose file.
+// directories that start with a two-digit tier and hold a Compose file. A
+// host can have none yet, and Git give it the first.
 func (c *Client) Stacks() ([]string, error) {
 	entries, err := os.ReadDir(c.Dir)
 	if err != nil {
@@ -142,9 +150,6 @@ func (c *Client) Stacks() ([]string, error) {
 		case err != nil && !errors.Is(err, os.ErrNotExist) && e.IsDir():
 			return nil, err
 		}
-	}
-	if len(stacks) == 0 {
-		return nil, fmt.Errorf("no NN-<name>/%s in %s", File, c.Dir)
 	}
 	return stacks, nil
 }
@@ -167,7 +172,7 @@ func (c *Client) Project(ctx context.Context, stack string) (Project, error) {
 			Scale   *int
 			Deploy  *struct{ Replicas *int }
 			Labels  map[string]string
-			Volumes []struct{ Type, Source string }
+			Volumes []Mount
 		}
 	}
 	if err := json.Unmarshal(out, &raw); err != nil {
@@ -195,6 +200,7 @@ func (c *Client) Project(ctx context.Context, stack string) (Project, error) {
 				s.Binds = append(s.Binds, v.Source)
 			}
 		}
+		s.Mounts = r.Volumes
 		p.Services = append(p.Services, s)
 	}
 	return p, nil

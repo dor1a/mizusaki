@@ -97,7 +97,7 @@ type Stack struct {
 // Behind notes what Git has for the stack and the checkout does not. What
 // runs is then not what Git says, whatever the containers are like.
 func (s *Stack) Behind(p git.Pending) {
-	if len(p.Files) == 0 {
+	if len(p.Files) == 0 && p.Elsewhere == 0 {
 		return
 	}
 	s.Pending = &p

@@ -1,0 +1,87 @@
+{{define "notifications" -}}
+{{template "top" .}}
+<h1 class="title">Notifications</h1>
+<p class="muted small">What each host told Discord, the newest first, and what became of each message. A host without a webhook keeps its messages here only.</p>
+{{range .Shown}}
+<section class="group" id="{{.}}" hx-get="/notifications/{{seg .}}" hx-trigger="load, every 10s" hx-sync="this:drop">
+  <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">Asking…</span></div>
+</section>
+{{end}}
+{{template "bottom" .}}
+{{- end}}
+
+{{define "host-messages" -}}
+<div class="group-head">
+  <span class="dot{{if .Err}} bad{{end}}"></span>
+  <h2>{{.Name}}</h2>
+  {{if not .Err}}<span class="chip">{{many (len .List) "message"}}</span>{{if not .Discord}}<span class="chip" title="This host has no Discord webhook: its messages are kept here only">Discord off</span>{{end}}{{end}}
+</div>
+{{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
+{{range .List}}
+<div class="message {{.Tone}}">
+  <div class="message-head"><span class="message-title">{{if .Stack}}<a href="/apps/{{seg $.Name}}/{{seg .Stack}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</span> <span class="badge {{state .State}}">{{.State}}</span></div>
+  {{with .Text}}<div class="message-text">{{text .}}</div>{{end}}
+  <div class="muted small">{{with .Footer}}{{.}} · {{end}}<span title="{{local .At}}">{{ago .At}}</span>{{with .Err}} · {{.}}{{end}}</div>
+</div>
+{{else}}{{if not .Err}}<p class="msg muted">Nothing told yet.</p>{{end}}{{end}}
+{{- end}}
+
+{{define "settings" -}}
+{{template "top" .}}
+<h1 class="title">Settings</h1>
+<p class="muted small">Read only. The settings of the applications change with a commit to <code>.cd/mizusaki.json</code> in Git, and the rest in the env of each process. No token, secret or webhook address shows here.</p>
+{{with .Server}}
+<section class="group">
+  <div class="group-head"><h2>Server</h2></div>
+  <div class="table-scroll"><table class="list facts">
+    <tbody>
+    <tr><th scope="row">Version</th><td>{{$.Version}}</td></tr>
+    <tr><th scope="row">Sign-in</th><td>{{if .Issuer}}OpenID Connect, <code>{{.Issuer}}</code>{{with .Group}}, group <code>{{.}}</code>{{end}}{{else}}none: anyone who reaches the server can use it{{end}}</td></tr>
+    {{with .PublicURL}}<tr><th scope="row">Address</th><td><code>{{.}}</code></td></tr>{{end}}
+    <tr><th scope="row">Agents</th><td>{{range .Agents}}<div>{{.Name}} <code>{{.URL}}</code></div>{{end}}</td></tr>
+    </tbody>
+  </table></div>
+</section>
+{{end}}
+{{range .Shown}}
+<section class="group" id="{{.}}" hx-get="/settings/{{seg .}}" hx-trigger="load" hx-sync="this:drop">
+  <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">Asking…</span></div>
+</section>
+{{end}}
+{{template "bottom" .}}
+{{- end}}
+
+{{define "host-settings" -}}
+<div class="group-head">
+  <span class="dot{{if or .Err .Settings.File.Err}} bad{{end}}"></span>
+  <h2>{{.Name}}</h2>
+</div>
+{{with .Err}}<p class="msg bad">{{.}}</p>{{else}}{{with .Settings}}
+<div class="table-scroll"><table class="list facts">
+  <tbody>
+  <tr><th scope="row">Agent</th><td>{{.Agent}}{{with .Compose}} · Compose {{.}}{{end}}</td></tr>
+  <tr><th scope="row">Directory</th><td><code>{{.Dir}}</code></td></tr>
+  <tr><th scope="row">Env file</th><td>{{with .EnvFile}}<code>{{.}}</code>{{else}}the <code>.env</code> in each application's directory{{end}}</td></tr>
+  <tr><th scope="row">Data</th><td><code>{{.Data}}</code></td></tr>
+  <tr><th scope="row">Git</th><td>{{with .Branch}}follows <code>{{.}}</code>{{else}}not followed: the checkout as it is{{end}}</td></tr>
+  {{with .Poll}}<tr><th scope="row">Looks</th><td>every {{.}}</td></tr>{{end}}
+  <tr><th scope="row">Discord</th><td>{{if .Discord}}on{{else}}off: the messages show under Notifications only{{end}}</td></tr>
+  <tr><th scope="row">Links in messages</th><td>{{with .WebURL}}<code>{{.}}</code>{{else}}<span class="muted">none</span>{{end}}</td></tr>
+  </tbody>
+</table></div>
+{{with .File}}
+<h3 class="section-title"><code>{{.Path}}</code> {{with .Commit}}at <code>{{short .}}</code>{{else}}in the checkout{{end}}</h3>
+{{with .Err}}<p class="msg bad">{{.}}</p>{{else}}
+<div class="table-scroll"><table class="list">
+  <thead><tr><th>Setting</th><th>Pattern</th><th>Applications here</th></tr></thead>
+  <tbody>
+  {{range .Manual}}<tr><td>manual</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}
+  {{range .Auto}}<tr><td>auto</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}
+  {{range .Prune}}<tr><td>prune</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">none</span>{{end}}</td></tr>{{end}}
+  {{range .Windows}}<tr><td>sync window</td><td><code>{{.From}}-{{.To}} {{.Zone}}</code></td><td>{{if .On}}<span class="badge warn">on now</span>{{else}}<span class="muted">off now</span>{{end}}</td></tr>{{end}}
+  {{if not (or .Manual .Auto .Prune .Windows)}}<tr><td colspan="3" class="muted">Nothing set: no application is synced on its own, and any can be synced by hand.</td></tr>{{end}}
+  </tbody>
+</table></div>
+{{end}}{{end}}
+{{end}}{{end}}
+{{- end}}

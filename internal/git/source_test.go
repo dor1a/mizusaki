@@ -108,7 +108,7 @@ func TestSource(t *testing.T) {
 	}
 
 	// Only this stack's changes, not those of one whose name starts the same.
-	p, err := s.Pending(ctx, first, last, []string{"h1/50-apps"})
+	p, err := s.Pending(ctx, first, last, []string{"h1/50-apps"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,10 +118,25 @@ func TestSource(t *testing.T) {
 	if len(p.Commits) != 2 || p.Commits[0].ID != last || p.Commits[1].Subject != "two" || p.Commits[1].Author != "Ann" || p.Commits[1].Time.IsZero() {
 		t.Errorf("commits %+v", p.Commits)
 	}
-	if p, err := s.Pending(ctx, first, last, []string{"h1/20-none"}); err != nil || len(p.Files)+len(p.Commits) > 0 {
+	if p, err := s.Pending(ctx, first, last, []string{"h1/20-none"}, nil); err != nil || len(p.Files)+len(p.Commits)+p.Elsewhere > 0 {
 		t.Errorf("a path nothing changed at: %+v, %v", p, err)
 	}
-	if p, err := s.Pending(ctx, first, last, []string{"."}); err != nil || len(p.Files) != 5 {
+	// What changed only at a counted path is not named.
+	if p, err := s.Pending(ctx, first, last, []string{"h1/20-none"}, []string{"h1/50-apps"}); err != nil || len(p.Files) > 0 || p.Elsewhere != 3 || len(p.Commits) != 2 {
+		t.Errorf("counted: %+v, %v", p, err)
+	}
+	if p, err := s.Pending(ctx, first, last, []string{"h1/50-apps"}, []string{"h1"}); err != nil || len(p.Files) != 3 || p.Elsewhere != 2 {
+		t.Errorf("counted around named: %+v, %v", p, err)
+	}
+	// A counted path inside a named one is left out of the names.
+	if p, err := s.Pending(ctx, first, last, []string{"h1/50-apps"}, []string{"h1/50-apps/old"}); err != nil ||
+		!reflect.DeepEqual(p.Files, []string{"h1/50-apps/a b", "h1/50-apps/docker-compose.yml"}) || p.Elsewhere != 1 {
+		t.Errorf("counted inside named: %+v, %v", p, err)
+	}
+	if d, err := s.Diff(ctx, first, last, nil); err != nil || d != "" {
+		t.Errorf("a diff of nothing: %q, %v", d, err)
+	}
+	if p, err := s.Pending(ctx, first, last, []string{"."}, nil); err != nil || len(p.Files) != 5 {
 		t.Errorf("the whole repository: %+v, %v", p, err)
 	}
 	if d, err := s.Diff(ctx, first, last, []string{"h1/10-edge"}); err != nil || !strings.Contains(d, "\n-a\n+b\n") || strings.Contains(d, "50-apps") {

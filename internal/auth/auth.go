@@ -116,6 +116,13 @@ type Auth struct {
 	endSession string
 }
 
+// Shown are the settings the settings page shows (R43): where mizusaki is
+// reached, the provider and the group a user must be in. The client secret
+// and the session key are not among them.
+func (a *Auth) Shown() (publicURL, issuer, group string) {
+	return a.set.PublicURL, a.set.Issuer, a.set.Group
+}
+
 // New creates the handler set. The provider is discovered on first use, so
 // mizusaki can start while the provider is down.
 func New(s Settings, log *slog.Logger) *Auth {

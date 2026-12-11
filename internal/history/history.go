@@ -89,6 +89,25 @@ type record struct {
 	Runs     []Run     `json:"runs"`
 	Deployed *Deployed `json:"deployed,omitempty"`
 	Paused   *Pause    `json:"paused,omitempty"`
+	Watch    *Watch    `json:"watch,omitempty"`
+	// Fine is the commit of the checkout the stack last ran as it has it.
+	Fine string `json:"fine,omitempty"`
+	// Cleared is the ID of a sync that failed or left the stack unsettled
+	// and after which the stack was seen as Git has it and healthy.
+	Cleared string `json:"cleared,omitempty"`
+}
+
+// Watch is what the agent last found wrong with a stack, for the messages it
+// sends (M5). It is kept, so a restart neither repeats a message nor loses
+// count.
+type Watch struct {
+	// Kind is what is wrong, such as drifted or unhealthy.
+	Kind string `json:"kind"`
+	// Seen is how many looks in a row found it so.
+	Seen int `json:"seen"`
+	// Told is what a message last said was wrong, "" when none did since
+	// the stack was last right.
+	Told string `json:"told,omitempty"`
 }
 
 // Pause is who paused the automatic sync of a stack (R40) and when.
@@ -139,18 +158,23 @@ func (s *Store) read(stack string) (record, error) {
 	return r, nil
 }
 
-// write replaces the file in one step, so a reader finds the old one or the
-// new one.
+// write replaces the file of a stack.
 func (s *Store) write(stack string, r record) error {
 	path, err := s.path(stack)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
+		return err
+	}
+	return writeFile(path, data)
+}
+
+// writeFile replaces a file in one step, so a reader finds the old one or the
+// new one.
+func writeFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".stack-*")
@@ -243,19 +267,178 @@ func (s *Store) SetPaused(stack string, p *Pause) error {
 	return s.write(stack, r)
 }
 
-// Interrupted marks every sync that is still Running as Failed. It is for an
-// agent that starts: one that was running then did not end.
-func (s *Store) Interrupted(now time.Time) error {
+// Watched returns what the agent last found wrong with a stack, nil when
+// nothing.
+func (s *Store) Watched(stack string) (*Watch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	return r.Watch, err
+}
+
+// SetWatched notes what the agent found wrong with a stack, nil for nothing.
+func (s *Store) SetWatched(stack string, w *Watch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	if err != nil {
+		return err
+	}
+	r.Watch = w
+	return s.write(stack, r)
+}
+
+// KeepMessages is how many messages the agent keeps.
+const KeepMessages = 200
+
+// Message is one the agent made for Discord (M5) and what became of it. It
+// holds names, commits and reasons, never a value from an .env file (R27).
+type Message struct {
+	ID int64     `json:"id"`
+	At time.Time `json:"at"`
+	// Stack is the application it is about, "" for the host.
+	Stack string `json:"stack,omitempty"`
+	Title string `json:"title"`
+	// Text is the body, in Discord's markdown.
+	Text   string `json:"text,omitempty"`
+	Footer string `json:"footer,omitempty"`
+	// Tone is bad, warn or good.
+	Tone  string `json:"tone"`
+	State string `json:"state"`
+	// Err is why it could not be sent.
+	Err string `json:"error,omitempty"`
+}
+
+// What became of a message.
+const (
+	// Waiting is a message in the queue.
+	Waiting = "waiting"
+	Sent    = "sent"
+	// NotSent is a message that failed, did not fit in the queue, or was
+	// left when the agent stopped; Err says which.
+	NotSent = "not sent"
+	// Kept is a message of a host that sends none: it has no webhook.
+	Kept = "kept"
+)
+
+// Messages returns the messages kept, the oldest first.
+func (s *Store) Messages() ([]Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var list []Message
+	path := filepath.Join(s.Dir, "messages.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return list, nil
+}
+
+// SetMessages replaces the messages kept with the last KeepMessages of list.
+func (s *Store) SetMessages(list []Message) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := json.Marshal(list[max(0, len(list)-KeepMessages):])
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(s.Dir, "messages.json"), data)
+}
+
+// Fine returns the commit of the checkout a stack last ran as it has it, ""
+// when that is not known.
+func (s *Store) Fine(stack string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	return r.Fine, err
+}
+
+// SetFine notes the commit of the checkout a stack runs as it has it.
+func (s *Store) SetFine(stack, commit string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	if err != nil {
+		return err
+	}
+	r.Fine = commit
+	return s.write(stack, r)
+}
+
+// Cleared returns the ID of the last sync of a stack that failed or left it
+// unsettled and after which it was right, "" when none is known.
+func (s *Store) Cleared(stack string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	return r.Cleared, err
+}
+
+// SetCleared notes that the stack was right after the sync id.
+func (s *Store) SetCleared(stack, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read(stack)
+	if err != nil {
+		return err
+	}
+	r.Cleared = id
+	return s.write(stack, r)
+}
+
+// HostWatched returns what the agent last found wrong with the host as a
+// whole, nil when nothing.
+func (s *Store) HostWatched() (*Watch, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var w *Watch
+	data, err := os.ReadFile(filepath.Join(s.Dir, "host.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(data, &w); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Join(s.Dir, "host.json"), err)
+	}
+	return w, nil
+}
+
+// SetHostWatched notes what the agent found wrong with the host, nil for
+// nothing.
+func (s *Store) SetHostWatched(w *Watch) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := json.Marshal(w)
+	if err != nil {
+		return err
+	}
+	return writeFile(filepath.Join(s.Dir, "host.json"), data)
+}
+
+// Interrupted marks every sync that is still Running as Failed and returns
+// them. It is for an agent that starts: one that was running then did not
+// end.
+func (s *Store) Interrupted(now time.Time) ([]Run, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entries, err := os.ReadDir(filepath.Join(s.Dir, "stacks"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var errs []error
+	var ended []Run
 	for _, e := range entries {
 		stack, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok || !stackName.MatchString(stack) {
@@ -272,11 +455,12 @@ func (s *Store) Interrupted(now time.Time) error {
 				r.Runs[i].Result, r.Runs[i].Finished = Failed, now.UTC()
 				r.Runs[i].Err = "the agent stopped before the sync ended"
 				changed = true
+				ended = append(ended, r.Runs[i])
 			}
 		}
 		if changed {
 			errs = append(errs, s.write(stack, r))
 		}
 	}
-	return errors.Join(errs...)
+	return ended, errors.Join(errs...)
 }

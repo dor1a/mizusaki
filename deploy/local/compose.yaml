@@ -1,6 +1,7 @@
 # A place to try mizusaki on one machine (`make local`): two throwaway Docker
-# hosts with example stacks, a Git repository they are cloned from, the agents
-# and the server. Nothing here touches the Docker it runs on.
+# hosts with example stacks, a Git repository they are cloned from, the agents,
+# the server and a stand-in for Discord. Nothing here touches the Docker it
+# runs on.
 name: mizusaki-local
 
 x-host: &host
@@ -22,6 +23,9 @@ x-agent: &agent
   image: mizusaki-agent:local
   user: "0:0"
   read_only: true
+  depends_on:
+    hook:
+      condition: service_healthy
 
 x-agent-env: &agent-env
   DOCKER_HOST: tcp://127.0.0.1:2375
@@ -30,6 +34,7 @@ x-agent-env: &agent-env
   MIZUSAKI_AGENT_ENV_FILE: .env
   MIZUSAKI_AGENT_REPO: /srv/compose-stack.git
   MIZUSAKI_AGENT_POLL: 10s
+  MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL: http://hook:7788/api/webhooks/1/local-token
 
 services:
   alpha:
@@ -53,6 +58,7 @@ services:
     environment:
       <<: *agent-env
       MIZUSAKI_AGENT_TOKEN: local-alpha-0123456789abcdef0123456789
+      MIZUSAKI_AGENT_WEB_URL: http://127.0.0.1:7787/apps/alpha
     volumes:
       - alpha-docker:/docker
       - alpha-data:/data
@@ -63,6 +69,7 @@ services:
     environment:
       <<: *agent-env
       MIZUSAKI_AGENT_TOKEN: local-beta-0123456789abcdef0123456789
+      MIZUSAKI_AGENT_WEB_URL: http://127.0.0.1:7787/apps/beta
     volumes:
       - beta-docker:/docker
       - beta-data:/data
@@ -79,6 +86,22 @@ services:
       MIZUSAKI_TOKEN_ALPHA: local-alpha-0123456789abcdef0123456789
       MIZUSAKI_TOKEN_BETA: local-beta-0123456789abcdef0123456789
       TZ: ${TZ:-Asia/Seoul}
+
+  # A stand-in for Discord that takes what the agents post. The web UI's
+  # Notifications page shows what they told.
+  hook:
+    image: golang:1.26-alpine
+    command: ["go", "run", "/hook/main.go"]
+    environment:
+      CGO_ENABLED: "0"
+      GOTOOLCHAIN: local
+    volumes:
+      - ./hook:/hook:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7788/healthz"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
 
 volumes:
   git:

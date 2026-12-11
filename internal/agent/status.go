@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dor1a/mizusaki/internal/buildinfo"
@@ -22,6 +23,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/docker"
 	"github.com/dor1a/mizusaki/internal/git"
 	"github.com/dor1a/mizusaki/internal/history"
+	"github.com/dor1a/mizusaki/internal/notify"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/run"
 	"github.com/dor1a/mizusaki/internal/status"
@@ -48,6 +50,14 @@ type Config struct {
 	Data string
 	// Poll is how often the agent fetches into that copy.
 	Poll time.Duration
+	// Webhook is the Discord webhook the agent tells of syncs and drift, ""
+	// for none (M5). It holds a token: it is never logged or shown. Avatar
+	// is the image the messages show.
+	Webhook, Avatar string
+	// WebURL is where the web UI shows this host's applications, such as
+	// https://cd.example.com/apps/sol; a message links to the application
+	// below it.
+	WebURL string
 }
 
 const (
@@ -99,7 +109,36 @@ func LoadConfig(lookup func(string) (string, bool)) (Config, error) {
 		}
 		c.EnvFile = filepath.Clean(v)
 	}
+	if err := c.loadNotify(lookup); err != nil {
+		return Config{}, err
+	}
 	return c, c.loadRepo(lookup)
+}
+
+func (c *Config) loadNotify(lookup func(string) (string, bool)) error {
+	c.Webhook, _ = lookup("MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL")
+	if c.Webhook != "" {
+		if err := notify.CheckWebhook(c.Webhook); err != nil {
+			return fmt.Errorf("MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL is %w", err)
+		}
+	}
+	web := func(name string) (string, error) {
+		v, _ := lookup(name)
+		if v == "" {
+			return "", nil
+		}
+		u, err := url.Parse(v)
+		if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil {
+			return "", fmt.Errorf("%s is not the address of a web page, such as https://example.com/x", name)
+		}
+		return strings.TrimSuffix(v, "/"), nil
+	}
+	var err error
+	if c.Avatar, err = web("MIZUSAKI_AGENT_DISCORD_AVATAR_URL"); err != nil {
+		return err
+	}
+	c.WebURL, err = web("MIZUSAKI_AGENT_WEB_URL")
+	return err
 }
 
 func (c *Config) loadRepo(lookup func(string) (string, bool)) error {
@@ -152,6 +191,9 @@ type Agent struct {
 	// up runs `docker compose ... up -d` and its arguments on a stack, as a
 	// person would (R1); a test can stand in.
 	up func(ctx context.Context, stack string, args ...string) error
+	// literals are kept answers of literal.
+	literalMu sync.Mutex
+	literals  map[string]literalSet
 }
 
 // New returns an agent for the stacks in c.
@@ -174,12 +216,13 @@ func New(c Config, lookup func(string) (string, bool)) (*Agent, error) {
 		}
 	}
 	agent := &Agent{
-		dir:     c.Dir,
-		compose: compose.Client{Dir: c.Dir, Env: env, EnvFile: c.EnvFile, Run: run.Command},
-		docker:  docker.Client{Env: env, Run: run.Command},
-		repo:    git.Repo{Dir: c.CloneDir, Run: run.Command},
-		history: &history.Store{Dir: c.Data},
-		now:     time.Now,
+		dir:      c.Dir,
+		compose:  compose.Client{Dir: c.Dir, Env: env, EnvFile: c.EnvFile, Run: run.Command},
+		docker:   docker.Client{Env: env, Run: run.Command},
+		repo:     git.Repo{Dir: c.CloneDir, Run: run.Command},
+		history:  &history.Store{Dir: c.Data},
+		now:      time.Now,
+		literals: map[string]literalSet{},
 	}
 	agent.up = agent.composeUp
 	if c.Repo != "" {
@@ -224,7 +267,8 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 		r.Env = err.Error()
 	}
 	for _, name := range names {
-		p, err := a.compose.Project(ctx, name)
+		p, read := a.compose.Project(ctx, name)
+		err := read
 		var st status.Stack
 		if err == nil {
 			st, err = a.stack(ctx, name, r.Compose, p, containers)
@@ -233,7 +277,11 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 			st = status.Stack{Name: name, Sync: status.Unknown, Err: err.Error()}
 		}
 		if r.Source != nil && r.Source.Behind > 0 {
-			pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, a.paths(r.Checkout.Prefix, name, p))
+			named, counted := unread(r.Checkout.Prefix, name)
+			if read == nil {
+				named, counted = a.paths(ctx, r.Checkout.Prefix, r.Checkout.Commit, name, p)
+			}
+			pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, named, counted)
 			if err != nil {
 				r.Source.Err = err.Error()
 			}
@@ -335,13 +383,36 @@ func (a *Agent) follow(ctx context.Context, c git.Checkout) *protocol.Source {
 // paths are where a change in Git concerns a stack, from the top of the
 // repository: its directory, and what its services mount from elsewhere in the
 // host's, except for a service that reads its files again by itself. A mounted
-// symlink counts with what it leads to.
-func (a *Agent) paths(prefix, stack string, p compose.Project) []string {
-	paths := []string{prefix + stack}
-	add := func(rel string) {
+// symlink counts with what it leads to. What a mount from elsewhere has is
+// named when its files give the source as it is. When a variable picks it,
+// what changed there is only counted, and so is what changed in a directory
+// of the stack's own that a variable picks (R27).
+func (a *Agent) paths(ctx context.Context, prefix, commit, stack string, p compose.Project) (named, counted []string) {
+	named = []string{prefix + stack}
+	var literal map[string]bool
+	read := false
+	add := func(rel, source string) {
 		path := strings.TrimSuffix(prefix+rel, "/.")
-		if rel != stack && !strings.HasPrefix(rel, stack+"/") && !slices.Contains(paths, path) {
-			paths = append(paths, path)
+		if rel == stack || slices.Contains(named, path) || slices.Contains(counted, path) {
+			return
+		}
+		if !read {
+			// When the files cannot be read as written, every such mount
+			// is counted.
+			literal = a.literal(ctx, commit, stack)
+			read = true
+		}
+		inStack := strings.HasPrefix(rel, stack+"/")
+		switch {
+		case literal[source] && inStack:
+			// The stack's directory is named whole.
+		case literal[source]:
+			named = append(named, path)
+		case inStack:
+			// Pending leaves what is under it out of the names.
+			counted = append(counted, path)
+		default:
+			counted = append(counted, path)
 		}
 	}
 	for _, s := range p.Services {
@@ -353,17 +424,66 @@ func (a *Agent) paths(prefix, stack string, p compose.Project) []string {
 			if !ok {
 				continue
 			}
-			add(rel)
+			add(rel, source)
 			target, err := filepath.EvalSymlinks(filepath.Join(a.repo.Dir, rel))
 			if err != nil {
 				continue // it is not there yet
 			}
 			if rel, ok := a.inClone(target); ok {
-				add(rel)
+				// Git has the link; what it leads to goes with the source.
+				add(rel, source)
 			}
 		}
 	}
-	return paths
+	return named, counted
+}
+
+// unread are the paths of a stack whose files cannot be read, or that only
+// Git has: nothing says what a variable picks in its directory, so all of it
+// but its Compose file is only counted (R27).
+func unread(prefix, stack string) (named, counted []string) {
+	return []string{prefix + stack + "/" + compose.File}, []string{prefix + stack}
+}
+
+// where are the paths of a stack as the checkout has it now.
+func (a *Agent) where(ctx context.Context, prefix, commit, stack string) (named, counted []string) {
+	p, err := a.compose.Project(ctx, stack)
+	if err != nil {
+		return unread(prefix, stack)
+	}
+	return a.paths(ctx, prefix, commit, stack, p)
+}
+
+// literalSet is what Literal said of a stack, and of what.
+type literalSet struct {
+	key string
+	set map[string]bool
+}
+
+// literal is what compose.Literal says of a stack. It is kept while the
+// checkout's commit and the stack's Compose file stay the same, since each
+// time runs Compose. nil when it cannot be read.
+func (a *Agent) literal(ctx context.Context, commit, stack string) map[string]bool {
+	data, err := os.ReadFile(filepath.Join(a.dir, stack, compose.File))
+	if err != nil {
+		return nil
+	}
+	sum := sha256.Sum256(data)
+	key := commit + " " + hex.EncodeToString(sum[:])
+	a.literalMu.Lock()
+	kept, ok := a.literals[stack]
+	a.literalMu.Unlock()
+	if ok && kept.key == key {
+		return kept.set
+	}
+	set, err := a.compose.Literal(ctx, stack)
+	if err != nil {
+		return nil
+	}
+	a.literalMu.Lock()
+	a.literals[stack] = literalSet{key: key, set: set}
+	a.literalMu.Unlock()
+	return set
 }
 
 // added are the stacks Git has for this host and the checkout does not.
@@ -378,7 +498,8 @@ func (a *Agent) added(ctx context.Context, r protocol.Report, have []string) ([]
 		if file != compose.File || !compose.IsStack(name) || slices.Contains(have, name) {
 			continue
 		}
-		pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, []string{r.Checkout.Prefix + name})
+		named, counted := unread(r.Checkout.Prefix, name)
+		pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, named, counted)
 		if err != nil {
 			return nil, err
 		}
@@ -424,7 +545,7 @@ func (a *Agent) stack(ctx context.Context, name, version string, p compose.Proje
 }
 
 // changed lists the files Git tracks among those mounted into s that changed
-// since ct was made, by their path in the stack. When the last sync made ct,
+// since ct was made, by their path in the host's directory. When the last sync made ct,
 // the files are compared with what it recorded of them (R31), which also
 // finds one a pull deleted. Otherwise the time a file was written, which a
 // pull sets only on the files it changes, stands in for that.
@@ -434,7 +555,7 @@ func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, ct
 		return nil, err
 	}
 	var changed []string
-	add := func(f string) { changed = append(changed, strings.TrimPrefix(f, stack+"/")) }
+	add := func(f string) { changed = append(changed, f) }
 	if rec, ok := deployed.Service(s.Name); ok && rec.Has(ct.ID) {
 		for _, f := range slices.Sorted(maps.Keys(files)) {
 			if was, ok := rec.Files[f]; !ok || was != files[f].sum {
@@ -494,7 +615,7 @@ func (a *Agent) mounted(ctx context.Context, stack string, s compose.Service) (m
 		}
 		tracked, err := a.repo.Tracked(ctx, rel)
 		if err != nil {
-			return nil, err
+			return nil, errors.New(run.Quiet(err))
 		}
 		for _, f := range tracked {
 			if seen[f] {
@@ -508,13 +629,13 @@ func (a *Agent) mounted(ctx context.Context, stack string, s compose.Service) (m
 				continue
 			}
 			if err != nil {
-				return nil, err
+				return nil, unreadable(err)
 			}
 			var data []byte
 			if info.Mode()&fs.ModeSymlink != 0 {
 				link, err := os.Readlink(path)
 				if err != nil {
-					return nil, err
+					return nil, unreadable(err)
 				}
 				data = []byte("symlink:" + link)
 				if target, err := filepath.EvalSymlinks(path); err == nil {
@@ -522,7 +643,7 @@ func (a *Agent) mounted(ctx context.Context, stack string, s compose.Service) (m
 				}
 			} else if info.Mode().IsRegular() {
 				if data, err = os.ReadFile(path); err != nil {
-					return nil, err
+					return nil, unreadable(err)
 				}
 			}
 			sum := sha256.Sum256(data)
@@ -530,6 +651,16 @@ func (a *Agent) mounted(ctx context.Context, stack string, s compose.Service) (m
 		}
 	}
 	return files, nil
+}
+
+// unreadable is why a mounted file cannot be read, without its path: a
+// variable can pick where it is (R27).
+func unreadable(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return fmt.Errorf("a file it mounts cannot be read: %w", err)
 }
 
 // inClone returns a mount's source relative to the host's directory, when it

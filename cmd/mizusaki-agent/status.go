@@ -6,12 +6,14 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	"github.com/dor1a/mizusaki/internal/agent"
+	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/status"
 )
@@ -73,6 +75,9 @@ func writeReport(w io.Writer, r protocol.Report) error {
 	// What there is to say about a stack goes under the table, so the table
 	// keeps its columns.
 	var notes strings.Builder
+	if len(r.Stacks) == 0 {
+		fmt.Fprintf(&notes, "no stack here yet: a stack is a directory NN-<name> with a %s\n", compose.File)
+	}
 	for _, st := range r.Stacks {
 		if st.Err != "" {
 			fmt.Fprintf(&notes, "%s: %s\n", st.Name, st.Err)
@@ -82,7 +87,12 @@ func writeReport(w io.Writer, r protocol.Report) error {
 			if st.New {
 				what = "a new stack, not pulled yet"
 			}
-			fmt.Fprintf(&notes, "%s: %s: %s\n", st.Name, what, strings.Join(p.Files, ", "))
+			files := p.Files
+			if p.Elsewhere > 0 {
+				// Where they are can come from an .env file (R27).
+				files = append(slices.Clone(files), fmt.Sprintf("%d more not shown", p.Elsewhere))
+			}
+			fmt.Fprintf(&notes, "%s: %s: %s\n", st.Name, what, strings.Join(files, ", "))
 		}
 		for _, s := range st.Services {
 			if len(s.Why) > 0 {

@@ -48,6 +48,8 @@ func report() protocol.Report {
 	}
 }
 
+var fakeDiff = protocol.Diff{From: "aaaaaaaaaa", To: "bbbbbbbbbb", Text: diffText, Elsewhere: 2}
+
 const diffText = `diff --git a/h/50-apps/x b/h/50-apps/x
 index 1..2 100644
 --- a/h/50-apps/x
@@ -81,7 +83,17 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 		case "GET " + protocol.PathStatus:
 			json.NewEncoder(w).Encode(report())
 		case "GET /api/v1/stacks/50-apps/diff":
-			json.NewEncoder(w).Encode(protocol.Diff{From: "aaaaaaaaaa", To: "bbbbbbbbbb", Text: diffText})
+			json.NewEncoder(w).Encode(fakeDiff)
+		case "GET /api/v1/stacks/50-apps/services/web":
+			code := 137
+			json.NewEncoder(w).Encode(protocol.Service{Stack: "50-apps", Name: "web", Image: "app:${TAG}",
+				EnvFiles:  []protocol.EnvFile{{Path: "./.env", Host: true, Optional: true}, {Path: "../.env.web", Missing: true}},
+				Variables: []string{"TAG", "TOKEN"}, Environment: []string{"PLAIN"}, Ports: []string{"${PORT}:80"}, Networks: []string{"front"},
+				Mounts: []protocol.Mount{{Type: "bind", Source: "../deploy/${TOKEN}", Target: "/x", Tracked: 2, Changed: 1}, {Type: "volume", Source: "data", Target: "/d", Tracked: -1, Changed: -1}},
+				Containers: []protocol.Container{{ID: "0123456789abcdef", State: "exited", ExitCode: 137, OOMKilled: true, Restarts: 2, StartedAt: now.Add(-time.Hour),
+					FinishedAt: now.Add(-time.Minute), Health: "unhealthy", Image: "sha256:fedcba9876543210", Digest: "sha256:aaaabbbbccccdddd",
+					Checks: []protocol.Check{{Start: now.Add(-2 * time.Minute), End: now.Add(-2*time.Minute + 1500*time.Millisecond), ExitCode: 1}},
+					Events: []protocol.Event{{Time: now.Add(-time.Minute), Action: "die", ExitCode: &code}, {Time: now.Add(-3 * time.Minute), Action: "health_status: unhealthy"}}}}})
 		case "POST /api/v1/stacks/50-apps/sync":
 			var req protocol.SyncRequest
 			json.NewDecoder(r.Body).Decode(&req)
@@ -97,6 +109,17 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 				p = &history.Pause{User: req.User, At: now}
 			}
 			json.NewEncoder(w).Encode(p)
+		case "GET " + protocol.PathMessages:
+			json.NewEncoder(w).Encode(protocol.Messages{Discord: true, List: []history.Message{
+				{ID: 3, At: now.Add(-time.Minute), Stack: "50-apps", Title: "h1/50-apps synced <b>", Text: "\n`abc1234` fix \\_x\\_ (Ann)", Footer: "automatic sync", Tone: "good", State: history.Sent},
+				{ID: 2, At: now.Add(-2 * time.Minute), Title: "h1: the state of its applications cannot be read", Tone: "bad", State: history.NotSent, Err: "Discord answered 500"},
+				{ID: 1, At: now.Add(-3 * time.Minute), Stack: "10-edge", Title: "h1/10-edge drifted from Git", Tone: "warn", State: history.Waiting},
+			}})
+		case "GET " + protocol.PathSettings:
+			json.NewEncoder(w).Encode(protocol.Settings{Agent: "v1", Compose: "5.0.1", Dir: "/docker/compose", Data: "/data", Branch: "main", Poll: "1m0s", Discord: true,
+				WebURL: "https://cd.example.com/apps/up", File: protocol.SettingsFile{Path: ".cd/mizusaki.json", Commit: "abcdef1234567",
+					Manual: []protocol.Pattern{{Pattern: "*/10-*", Stacks: []string{"10-edge"}}}, Auto: []protocol.Pattern{{Pattern: "up/90-*"}},
+					Windows: []protocol.Window{{From: "00:50", To: "01:30", Zone: "Asia/Seoul", On: true}}}})
 		case "POST /api/v1/stacks/60-new/sync":
 			w.WriteHeader(http.StatusConflict)
 			json.NewEncoder(w).Encode(protocol.Error{Error: "a sync of 50-apps is running on this host"})
@@ -153,14 +176,26 @@ func TestPages(t *testing.T) {
 		{"/hosts/nope", 404, []string{"no host of that name"}, nil},
 		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`, `<p class="crumb"><a href="/?host=up">`}, nil},
 		{"/apps/nope/50-apps", 404, nil, nil},
-		{"/apps/up/50-apps/status", 200, []string{"up for 3s", "former", "0123456789ab", "feat: &lt;b&gt;x&lt;/b&gt;", "Ann"}, []string{"<b>x"}},
+		{"/apps/up/50-apps/status", 200, []string{"up for 3s", "former", "0123456789ab", "feat: &lt;b&gt;x&lt;/b&gt;", "Ann", `href="/apps/up/50-apps/services/a"`}, []string{"<b>x"}},
+		{"/apps/up/50-apps/services/web", 200, []string{`hx-get="/apps/up/50-apps/services/web/detail"`, `<a href="/apps/up/50-apps">50-apps</a>`}, nil},
+		{"/apps/up/50-apps/services/web/detail", 200, []string{"app:${TAG}", "../deploy/${TOKEN}", "2 files", "1 file", "ran out of memory", "docker logs 0123456789ab",
+			"exit code 137", "health_status: unhealthy", "not there", "sha256:aaaabbbbcccc", "took 1.5s", "<code>TOKEN</code>"}, nil},
+		{"/apps/up/50-apps/services/nope/detail", 200, []string{"no such application or service"}, nil},
 		{"/apps/up/60-new/status", 200, []string{"in Git only"}, nil},
 		{"/apps/up/nope/status", 200, []string{"no such application"}, nil},
 		{"/apps/down/50-apps/status", 200, []string{"cannot be reached"}, nil},
-		{"/apps/up/50-apps/diff", 200, []string{"h/50-apps/x", `<span class="del">--- a &lt;script&gt;`, "new binary", "mode 100644 to 100755", "have=" + diffKey(diffText)}, []string{"<script>", "index 1..2"}},
-		{"/apps/up/50-apps/diff?have=" + diffKey(diffText), 204, nil, nil},
-		{"/apps/up/50-apps/diff?have=" + diffKey("another"), 200, []string{"h/50-apps/x"}, nil},
+		{"/apps/up/50-apps/diff", 200, []string{"h/50-apps/x", `<span class="del">--- a &lt;script&gt;`, "new binary", "mode 100644 to 100755", "2 more files changed too", "have=" + diffKey(fakeDiff)}, []string{"<script>", "index 1..2"}},
+		{"/apps/up/50-apps/diff?have=" + diffKey(fakeDiff), 204, nil, nil},
+		{"/apps/up/50-apps/diff?have=" + diffKey(protocol.Diff{Text: diffText}), 200, []string{"h/50-apps/x"}, nil},
 		{"/apps/up/%3Cscript%3E", 200, []string{"&lt;script&gt;"}, []string{"<script>"}},
+		{"/notifications", 200, []string{`hx-get="/notifications/up"`, `hx-get="/notifications/down"`, `href="/notifications" aria-current="page"`}, []string{`href="/" aria-current`}},
+		{"/notifications/up", 200, []string{"3 messages", `href="/apps/up/50-apps">h1/50-apps synced &lt;b&gt;</a>`, "<br><code>abc1234</code> fix _x_ (Ann)", "automatic sync",
+			`class="badge good">sent`, `class="badge bad">not sent`, "Discord answered 500", `class="message warn"`, "waiting", "1m ago"}, []string{"<b>", `\_`, "Discord off"}},
+		{"/notifications/down", 200, []string{"the agent cannot be reached"}, []string{"message"}},
+		{"/settings", 200, []string{`href="/settings" aria-current="page"`, "none: anyone who reaches", `hx-get="/settings/up"`, "up <code>http://127.0.0.1"}, nil},
+		{"/settings/up", 200, []string{"follows <code>main</code>", "every 1m0s", "Compose 5.0.1", "<code>.cd/mizusaki.json</code> at <code>abcdef1</code>", "<code>*/10-*</code>",
+			"<code>10-edge</code>", "<code>up/90-*</code>", "on now", "the <code>.env</code> in each application", "https://cd.example.com/apps/up"}, nil},
+		{"/settings/down", 200, []string{"the agent cannot be reached"}, []string{"follows"}},
 		{"/nope", 404, nil, nil},
 	} {
 		t.Run(c.path, func(t *testing.T) {
@@ -196,7 +231,8 @@ func TestSignIn(t *testing.T) {
 	a := auth.New(auth.Settings{PublicURL: "https://m.example.com", Issuer: "http://127.0.0.1:1", ClientID: "m", ClientSecret: "s", Group: "g",
 		GroupsClaim: "groups", Scopes: []string{"openid"}, SessionKey: []byte(strings.Repeat("k", 32))}, nil)
 	h := pages(t, a)
-	for _, path := range []string{"/", "/hosts/up", "/hosts/nope", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope"} {
+	for _, path := range []string{"/", "/hosts/up", "/hosts/nope", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope",
+		"/notifications", "/notifications/up", "/settings", "/settings/up"} {
 		w := get(h, path)
 		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/login?next=") || strings.Contains(w.Body.String(), "applications") {
 			t.Errorf("%s: %d to %q\n%s", path, w.Code, w.Header().Get("Location"), w.Body)
@@ -205,6 +241,33 @@ func TestSignIn(t *testing.T) {
 	for path, code := range map[string]int{"/healthz": 200, "/static/style.css": 200, "/signed-out": 200, "/login": 502} {
 		if w := get(h, path); w.Code != code {
 			t.Errorf("%s: %d, want %d", path, w.Code, code)
+		}
+	}
+}
+
+// The settings page shows how people sign in, and no secret of it (R43).
+func TestSettingsSignIn(t *testing.T) {
+	a := auth.New(auth.Settings{PublicURL: "https://m.example.com", Issuer: "https://id.example.com/app", ClientID: "m", ClientSecret: "clientsecretvalue", Group: "admins",
+		GroupsClaim: "groups", Scopes: []string{"openid"}, SessionKey: []byte(strings.Repeat("sessionkey", 4))}, nil)
+	ag, err := server.NewAgent("up", "http://100.64.0.1:7788", "agenttokenvalue0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Agents: []*server.Agent{ag}, Auth: a, Version: "v1", Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	s.settings(w, httptest.NewRequest("GET", "/settings", nil))
+	body := w.Body.String()
+	for _, want := range []string{"<code>https://id.example.com/app</code>", "group <code>admins</code>", "<code>https://m.example.com</code>", "up <code>http://100.64.0.1:7788</code>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	for _, secret := range []string{"clientsecretvalue", "sessionkey", "agenttokenvalue"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("%q shows", secret)
 		}
 	}
 }
@@ -330,5 +393,30 @@ func TestSync(t *testing.T) {
 	}
 	if hist := body(get(h, "/apps/up/10-edge/history")); !strings.Contains(hist, "No syncs yet.") {
 		t.Errorf("no history: %s", hist)
+	}
+}
+
+// The notifications page shows every message an agent keeps.
+func TestNotificationsAll(t *testing.T) {
+	var list []history.Message
+	for i := history.KeepMessages; i > 0; i-- {
+		list = append(list, history.Message{ID: int64(i), Title: "m", Tone: "warn", State: history.Kept})
+	}
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(protocol.VersionHeader, protocol.Version)
+		json.NewEncoder(w).Encode(protocol.Messages{List: list})
+	}))
+	t.Cleanup(agent.Close)
+	ag, err := server.NewAgent("up", agent.URL, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Config{Agents: []*server.Agent{ag}, Version: "v1", Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := get(s.Handler(), "/notifications/up").Body.String()
+	if n := strings.Count(body, `class="message warn"`); n != len(list) || !strings.Contains(body, "200 messages") {
+		t.Errorf("shown %d of %d", n, len(list))
 	}
 }

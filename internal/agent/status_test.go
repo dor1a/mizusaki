@@ -59,6 +59,14 @@ func TestLoadConfig(t *testing.T) {
 			Config{Dir: "/a", CloneDir: "/a", Pass: []string{}, EnvFile: "/a/.env", Repo: "r", Branch: "main", Data: "/data", Poll: 3 * time.Minute}, ""},
 		{"an env file outside it", repo("r", "MIZUSAKI_AGENT_ENV_FILE", "../.env"), Config{}, "must be a file in MIZUSAKI_AGENT_DIR"},
 		{"an absolute env file outside it", repo("r", "MIZUSAKI_AGENT_ENV_FILE", "/etc/env"), Config{}, "must be a file in MIZUSAKI_AGENT_DIR"},
+		{"discord", repo("r", "MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL", "https://discord.com/api/webhooks/1/hunter2",
+			"MIZUSAKI_AGENT_DISCORD_AVATAR_URL", "https://example.com/a.png", "MIZUSAKI_AGENT_WEB_URL", "https://cd.example.com/apps/h1/"),
+			Config{Dir: "/a", CloneDir: "/a", Pass: []string{}, Repo: "r", Branch: "main", Data: "/data", Poll: 3 * time.Minute,
+				Webhook: "https://discord.com/api/webhooks/1/hunter2", Avatar: "https://example.com/a.png", WebURL: "https://cd.example.com/apps/h1"}, ""},
+		{"not a webhook", repo("r", "MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL", "https://discord.com/hunter2"), Config{}, "is not a Discord webhook URL"},
+		{"a page that is none", repo("r", "MIZUSAKI_AGENT_WEB_URL", "cd.example.com/apps/h1"), Config{}, "MIZUSAKI_AGENT_WEB_URL is not the address"},
+		{"a password in the page", repo("r", "MIZUSAKI_AGENT_WEB_URL", "https://me:hunter2@cd.example.com/"), Config{}, "MIZUSAKI_AGENT_WEB_URL is not the address"},
+		{"an avatar that is none", repo("r", "MIZUSAKI_AGENT_DISCORD_AVATAR_URL", "a.png"), Config{}, "MIZUSAKI_AGENT_DISCORD_AVATAR_URL is not the address"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := LoadConfig(func(name string) (string, bool) { v, ok := c.env[name]; return v, ok })

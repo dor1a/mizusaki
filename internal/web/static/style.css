@@ -190,6 +190,10 @@ table.list tr:last-child td { border-bottom: 0; }
 td .name { font-weight: 650; overflow-wrap: anywhere; }
 td .name a { color: inherit; text-decoration: none; }
 td .name a:hover { color: var(--accent); }
+table.facts th[scope="row"] { width: 1%; white-space: nowrap; vertical-align: top; font-size: 14px; }
+table.facts code { margin-right: 4px; }
+.card.container { margin-bottom: 14px; }
+.card.container table.list { box-shadow: none; margin-bottom: 8px; }
 td.notes { color: var(--muted); overflow-wrap: anywhere; }
 /* On the page of one host, the services of each application are rows under
    it, joined to it by a guide line. */
@@ -235,3 +239,12 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
   /* A table wider than a phone scrolls inside its box, not the page. */
   .table-scroll { overflow-x: auto; }
 }
+
+.message { padding: 10px 16px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--line); overflow-wrap: anywhere; }
+.message:last-of-type { border-bottom: 0; }
+.message.good { border-left-color: var(--done); }
+.message.warn { border-left-color: var(--warn); }
+.message.bad { border-left-color: var(--error); }
+.message-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.message-title { font-weight: 650; }
+.message-text { margin: 4px 0; font-size: 14px; }

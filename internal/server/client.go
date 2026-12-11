@@ -83,11 +83,37 @@ func (a *Agent) Pause(ctx context.Context, stack, user string, paused bool) (*hi
 	return p, a.call(ctx, http.MethodPost, stackPath(protocol.PathPause, stack), protocol.PauseRequest{Paused: paused, User: user}, &p)
 }
 
+// Service asks what one service of a stack is wired to and what Docker
+// says of its containers (R35). ErrNoStack also stands for a service the
+// stack does not have.
+func (a *Agent) Service(ctx context.Context, stack, service string) (protocol.Service, error) {
+	var sv protocol.Service
+	path := strings.Replace(stackPath(protocol.PathService, stack), "{service}", url.PathEscape(service), 1)
+	return sv, a.get(ctx, path, &sv)
+}
+
 // History asks for the syncs of a stack, the newest first.
 func (a *Agent) History(ctx context.Context, stack string) ([]history.Run, error) {
 	var runs []history.Run
 	return runs, a.get(ctx, stackPath(protocol.PathHistory, stack), &runs)
 }
+
+// Messages asks for the messages the agent made for Discord, the newest
+// first.
+func (a *Agent) Messages(ctx context.Context) (protocol.Messages, error) {
+	var m protocol.Messages
+	return m, a.get(ctx, protocol.PathMessages, &m)
+}
+
+// Settings asks how the agent is set up and what the settings in Git it
+// follows say (R43).
+func (a *Agent) Settings(ctx context.Context) (protocol.Settings, error) {
+	var s protocol.Settings
+	return s, a.get(ctx, protocol.PathSettings, &s)
+}
+
+// URL is where the server reaches the agent.
+func (a *Agent) URL() string { return a.url }
 
 func stackPath(path, stack string) string {
 	return strings.Replace(path, "{stack}", url.PathEscape(stack), 1)

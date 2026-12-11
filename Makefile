@@ -64,6 +64,11 @@ LOCAL     = docker compose -f deploy/local/compose.yaml
 #	make local-alpha-broken  an image that does not exist, for a sync that fails
 #	make local-alpha-dirty   an uncommitted edit on alpha, which a sync refuses
 #	                         (local-alpha-clean undoes it)
+#	make local-alpha-gone    a container removed by hand on alpha, which is not
+#	                         synced on its own: Discord hears of it two polls
+#	                         later (local-alpha-up brings it back)
+#
+# What the agents tell Discord shows on the web UI's Notifications page.
 local: local-down
 	docker build -q --target server --build-arg VERSION=$(VERSION) -t mizusaki:local .
 	docker build -q --target agent --build-arg VERSION=$(VERSION) -t mizusaki-agent:local .
@@ -76,7 +81,7 @@ local: local-down
 	$(LOCAL) exec -T beta /local/try.sh file
 	$(LOCAL) exec -T beta /local/try.sh orphan
 	$(LOCAL) up -d --wait
-	@echo "open http://127.0.0.1:7787"
+	@echo "open http://127.0.0.1:7787; Notifications shows what Discord would get"
 
 local-alpha-%:
 	@$(LOCAL) exec -T alpha /local/try.sh $*

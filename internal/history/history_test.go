@@ -42,8 +42,9 @@ func TestStore(t *testing.T) {
 	// Another store on the same directory, as after a restart, marks the
 	// ones still running as failed and leaves the others.
 	again := &Store{Dir: s.Dir}
-	if err := again.Interrupted(start.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	ended, err := again.Interrupted(start.Add(time.Hour))
+	if err != nil || len(ended) != Keep-1 || ended[0].Stack != "50-apps" || ended[0].Result != Failed {
+		t.Fatalf("ended %+v, %v", ended, err)
 	}
 	got, _ := again.Runs("50-apps")
 	if got[0].Result != Failed || got[0].Err == "" || got[0].Finished.IsZero() || got[3].Result != Succeeded {
@@ -92,7 +93,7 @@ func TestStoreNames(t *testing.T) {
 	if _, err := s.Runs("50-apps"); err == nil {
 		t.Error("a broken file read as none")
 	}
-	if err := s.Interrupted(time.Now()); err == nil {
+	if _, err := s.Interrupted(time.Now()); err == nil {
 		t.Error("a broken file went unnoticed")
 	}
 }
@@ -126,5 +127,69 @@ func TestPaused(t *testing.T) {
 	}
 	if err := s.SetPaused("../x", &Pause{}); err == nil {
 		t.Error("a name outside the rule was taken")
+	}
+}
+
+func TestWatched(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	if w, err := s.Watched("50-apps"); err != nil || w != nil {
+		t.Fatalf("a new stack: %v, %v", w, err)
+	}
+	if err := s.Put(Run{ID: "1", Stack: "50-apps", Result: Succeeded}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetWatched("50-apps", &Watch{Kind: "drifted", Seen: 2, Told: "drifted"}); err != nil {
+		t.Fatal(err)
+	}
+	again := &Store{Dir: s.Dir}
+	if w, err := again.Watched("50-apps"); err != nil || w == nil || *w != (Watch{Kind: "drifted", Seen: 2, Told: "drifted"}) {
+		t.Fatalf("after a restart: %+v, %v", w, err)
+	}
+	if err := again.SetWatched("50-apps", nil); err != nil {
+		t.Fatal(err)
+	}
+	if w, _ := s.Watched("50-apps"); w != nil {
+		t.Errorf("cleared: %+v", w)
+	}
+	if runs, _ := s.Runs("50-apps"); len(runs) != 1 {
+		t.Errorf("the runs went: %v", runs)
+	}
+}
+
+func TestMessages(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	if list, err := s.Messages(); err != nil || list != nil {
+		t.Fatalf("none yet: %v %v", list, err)
+	}
+	var list []Message
+	for i := range KeepMessages + 5 {
+		list = append(list, Message{ID: int64(i + 1), Title: "m", State: Sent})
+	}
+	if err := s.SetMessages(list); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Messages()
+	if err != nil || len(got) != KeepMessages || got[0].ID != 6 || got[len(got)-1].ID != KeepMessages+5 {
+		t.Errorf("kept %d from %d: %v", len(got), got[0].ID, err)
+	}
+}
+
+func TestCleared(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	if id, err := s.Cleared("50-apps"); err != nil || id != "" {
+		t.Fatalf("a new stack: %q, %v", id, err)
+	}
+	if err := s.SetFine("50-apps", "abc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetCleared("50-apps", "r1"); err != nil {
+		t.Fatal(err)
+	}
+	again := &Store{Dir: s.Dir}
+	if id, err := again.Cleared("50-apps"); err != nil || id != "r1" {
+		t.Errorf("after a restart: %q, %v", id, err)
+	}
+	if c, _ := again.Fine("50-apps"); c != "abc" {
+		t.Errorf("fine went: %q", c)
 	}
 }

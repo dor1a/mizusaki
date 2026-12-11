@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 to M3 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and syncs one by hand. M4, automatic sync, is next. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. M6, the release candidate on real hosts, is next. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -67,6 +67,9 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R39 | Prune: a sync of a stack that matches `prune` in `.cd/mizusaki.json` passes `--remove-orphans`, so the containers of services removed from Git go. No stack is pruned unless listed (R6). A stack removed from Git is not taken down |
 | R40 | The automatic sync of an application can be paused from the web UI and started again. The agent keeps the pause in its data directory (R8), so it outlasts a restart, and the web UI shows it |
 | R41 | Secrets stay in the env file of each host (R16), outside Git. A sync is refused when the env file lacks a key that the example beside it (`.env.example` for `.env`) lists, and the refusal names the keys, never a value. Encrypting them in Git (sops and an age key per host) can come later, with rollback designed together |
+| R42 | Each agent sends its own Discord messages, so the server keeps no state (R8): an automatic sync that brought in a commit or recreated a container; any sync that failed or left the stack still not as Git has it, while a manual sync that worked is seen by whoever asked for it; and a stack that is drifted (OutOfSync with nothing new in Git and not synced on its own), unhealthy or unreadable for two polls in a row, then again once it is back. What it found is kept with the stack's history, so a restart neither repeats a message nor loses count. A message holds names, commits and reasons, never a value from an `.env` file (R27) |
+| R43 | A settings page shows how mizusaki is set up, read only. For each host: `.cd/mizusaki.json` as its agent read it (the branch and commit, each `manual`, `auto` and `prune` pattern with the stacks of the host it applies to, those only Git has so far included, an `auto` pattern leaving out a stack `manual` also matches, each sync window with its zone and whether it is on now, and why the file cannot be read when it cannot), and the agent's own settings (its version and Compose's, the branch it follows, how often it fetches, its directory, data directory and env file, and whether it sends Discord messages). For the server: its agents and how people sign in (`oidc` or `none`, the issuer and the group allowed). The web UI changes none of it: the settings change with a commit in Git, the rest in each process's env, so the agents need no write access to the repository (R19). No token, secret, session key or webhook address is shown |
+| R44 | Each agent keeps the last 200 messages it made (R42) in its data directory, with what became of each: waiting, sent, or not sent and why (Discord's answer, a full queue, or the agent stopping). It keeps them without a webhook as well. The web UI's sidebar has a Notifications page that lists them per host, the newest first, next to the settings page (R43) |
 
 ### Proposed
 
@@ -186,8 +189,21 @@ Done when:
 
 ### M5. Notifications
 
-- Discord messages for syncs, failures and applications that drift.
-- What Docker says of a service's containers, from its row (R35).
+- A service's row opens what it is wired to and what Docker says of its containers (R35).
+- Each agent sends Discord messages for its syncs, failures and applications that drift (R42).
+- The sidebar gets Notifications, the messages each agent kept (R44), and Settings, how mizusaki is set up, read only (R43).
+
+Done when:
+
+1. In `make local`, a commit to an `auto` application brings one message within a poll, with the host, the application, the commits and the services recreated.
+2. A sync that failed brings one message with the reason, and no other for the same commit.
+3. A container removed by hand from an application that is not `auto` brings a message within two polls, and another once it is back.
+4. A restart of the agent sends nothing by itself.
+5. No message and no service page holds a value from an `.env` file.
+6. When Discord does not answer, syncs go on, and the agent logs what it could not send.
+7. A service's row opens its page, with what R35 lists and the `docker logs` command for each container.
+8. Notifications lists each host's messages with what became of each, for a host without a webhook as well, and after its agent restarts.
+9. Settings shows each agent's settings and what `.cd/mizusaki.json` matches on its host, and no token, secret, session key or webhook address.
 
 ### M6. Release candidate
 
