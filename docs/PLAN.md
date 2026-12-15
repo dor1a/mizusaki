@@ -70,6 +70,10 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R42 | Each agent sends its own Discord messages, so the server keeps no state (R8): an automatic sync that brought in a commit or recreated a container; any sync that failed or left the stack still not as Git has it, while a manual sync that worked is seen by whoever asked for it; and a stack that is drifted (OutOfSync with nothing new in Git and not synced on its own), unhealthy or unreadable for two polls in a row, then again once it is back. What it found is kept with the stack's history, so a restart neither repeats a message nor loses count. A message holds names, commits and reasons, never a value from an `.env` file (R27) |
 | R43 | A settings page shows how mizusaki is set up, read only. For each host: `.cd/mizusaki.json` as its agent read it (the branch and commit, each `manual`, `auto` and `prune` pattern with the stacks of the host it applies to, those only Git has so far included, an `auto` pattern leaving out a stack `manual` also matches, each sync window with its zone and whether it is on now, and why the file cannot be read when it cannot), and the agent's own settings (its version and Compose's, the branch it follows, how often it fetches, its directory, data directory and env file, and whether it sends Discord messages). For the server: its agents and how people sign in (`oidc` or `none`, the issuer and the group allowed). The web UI changes none of it: the settings change with a commit in Git, the rest in each process's env, so the agents need no write access to the repository (R19). No token, secret, session key or webhook address is shown |
 | R44 | Each agent keeps the last 200 messages it made (R42) in its data directory, with what became of each: waiting, sent, or not sent and why (Discord's answer, a full queue, or the agent stopping). It keeps them without a webhook as well. The web UI's sidebar has a Notifications page that lists them per host, the newest first, next to the settings page (R43) |
+| R45 | A sync from the web UI takes options, as Argo CD's Sync panel does: Prune for this sync only, which starts as the stack's `prune` setting has it (R39); Force, which recreates the chosen services even when they are Synced; and a choice of services. A sync of chosen services runs Compose on them alone (`--no-deps`), so the other services and what they depend on stay as they are, changed in Git or stopped: Compose 5.8 starts a chosen service whose dependency is stopped, and does not recreate a dependency that changed. A sync of some services does not count as one that left the stack unlike Git (R37), so the automatic sync still brings the rest. Prune lists the containers it removes and asks for `prune` to be typed, also when the files cannot tell which it removes. A sync is for the commit the panel showed, or that the dry run or the question to confirm went by: when Git has another by the time it starts, it is refused before the checkout is written. So is a sync of a stack, or of a chosen service, that Git no longer has |
+| R46 | A sync records its steps as it goes: the host's lock, the fetch, the settings, the checkout, the fast-forward, the env keys, `docker compose up -d`, the services recreated for their mounted files, and the record. Each step has its state and its times, and the sync keeps what it did to each service: recreated, left as it was, removed by prune, or not chosen. The web UI shows them while the sync runs, as Argo CD's Sync status does. No step holds what a command printed (R30). A sync does not wait for health: Sync status shows the health as it is, as Argo CD does |
+| R47 | A dry run changes nothing. After a fetch it runs the checks a sync runs and answers what a sync would do: how many commits the checkout would move by and those that change the stack, the diff of the stack's files, the services whose block in the Compose file or whose mounted files change, those Git adds or no longer has, the containers Prune would remove, and why a sync would be refused, a lock another sync holds and an untracked file where Git adds one included. A mounted file at a path a variable picks is only counted (R27). It does not compute Compose's hash for the commit in Git, which needs the files in place (see What the hash depends on), so the services it names are what the files say. It is not kept in the history |
+| R48 | A service's panel has Live, Diff and Desired under its summary, as Argo CD's resource panel does. Desired is the service's block of its Compose file at the commit in Git, as written, its variables left as `${...}`, or the whole file when the block cannot be cut out. Live is not a manifest, since what Docker holds has values from env files (R27): it says whether the containers' config hash is the one the files give, their image and digest, when they started and which mounted files changed since. Diff is what Git changes in that block and in the files it mounts, against the checkout |
 
 ### Proposed
 
@@ -85,6 +89,8 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | Canary and blue-green deployments | Out of scope for a few hosts |
 | Deploying from a copy of the repository other than the host's checkout | Breaks R1 |
 | HTTP and TCP checks that mizusaki runs from a label | A service that needs one gets a Compose health check, which R5 already reads |
+| Stopping a sync from the web UI | Compose stopped part of the way leaves the stack half changed (R46) |
+| Argo CD's Apply Only, Replace, Retry and Sync Options | They are for Kubernetes, or Force and R37 already cover them (R45) |
 
 ## What the hash depends on
 
@@ -226,6 +232,17 @@ U1 is done when:
 5. A list view shows the services as a table.
 6. An agent of protocol 4 is refused with the message to run the same release of both.
 7. No panel and no node holds a value from an `.env` file: paths stay as written and containers go by service and number.
+
+U2 is done when:
+
+1. In `make local`, the Sync panel shows the commit in Git with its author and message, Prune, Dry run and Force, and the services with all, out of sync and none. Prune starts checked for a stack listed under `prune` (R45).
+2. A sync of one chosen service recreates it alone: its dependencies and the other services keep their containers. The rest stay OutOfSync, and an `auto` stack brings them at the next fetch.
+3. Force recreates the chosen services when they are Synced as well. Prune lists the containers it removes and starts only once `prune` is typed.
+4. A dry run changes no container and no file of the checkout, names the services a sync would recreate and the containers Prune would remove, and leaves nothing in the history (R47).
+5. While a sync runs, Sync status shows its steps with their state and time and a duration that grows each second, and once it ends, what it did to each service. A sync that failed shows the step it failed at and why (R46).
+6. A service's panel shows Live, Diff and Desired. Desired keeps `${...}` as written, and Diff shows what Git changes in its block and its mounted files (R48).
+7. An agent of protocol 5 is refused with the message to run the same release of both.
+8. No panel, step or answer holds a value from an `.env` file.
 
 ### M6. Release candidate
 
