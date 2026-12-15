@@ -5,7 +5,7 @@
   "use strict";
   // 100% is the scale at which the whole tree fits the pane when it opens,
   // never above 1, and the zoom goes from there to twice that.
-  var NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, FLOOR = 0.1, DUR = 420;
+  var NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, DUR = 420;
   var SVGNS = "http://www.w3.org/2000/svg";
 
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -248,7 +248,9 @@
       if (!W || !root) { needFit = true; return; }
       needFit = false;
       var b = bbox();
-      unit = b.w > 0 && b.h > 0 ? clamp(Math.min((W - 48) / b.w, (H - 48) / b.h), FLOOR, 1) : 1;
+      // However big the tree, all of it shows at 100%.
+      var f = b.w > 0 && b.h > 0 ? Math.min((W - 48) / b.w, (H - 48) / b.h, 1) : 1;
+      unit = f > 0 ? f : 1;
       s = unit;
       center();
     }

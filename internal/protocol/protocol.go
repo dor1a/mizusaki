@@ -57,6 +57,13 @@ type SyncRequest struct {
 	// is refused when Git has another by the time it starts, before the
 	// checkout is written, so what was confirmed is what is synced.
 	Commit string `json:"commit,omitempty"`
+	// Removes are the containers prune was shown to remove, as Plan names
+	// them, when Checked is set: a sync that would remove another is
+	// refused before it removes anything. A sync of its own leaves Checked
+	// unset, and so does one whose plan was Unsure, as it was shown that
+	// prune can remove more.
+	Removes []string `json:"removes,omitempty"`
+	Checked bool     `json:"checked,omitempty"`
 }
 
 // Plan is what a sync would do, as a dry run works it out from the files:
@@ -125,6 +132,12 @@ type ServiceGit struct {
 	// They are left out of Diff: a value from an env file says where they
 	// are (R27).
 	Hidden int `json:"hidden,omitempty"`
+	// EnvFiles is how many env files it mounts change. They are left out of
+	// Diff too: they hold values (R27).
+	EnvFiles int `json:"env_files,omitempty"`
+	// Ignored is set when the service reads its files again by itself
+	// (mizusaki.files: ignore): a sync does not make it again for them.
+	Ignored bool `json:"ignored,omitempty"`
 }
 
 // PauseRequest pauses the automatic sync of a stack (R40), or starts it
@@ -188,6 +201,9 @@ type Diff struct {
 	// Elsewhere is how many files changed that Text leaves out: a value from
 	// an .env file can pick where they are (R27).
 	Elsewhere int `json:"elsewhere,omitempty"`
+	// EnvFiles is how many env files changed. Text leaves them out too: they
+	// hold values (R27).
+	EnvFiles int `json:"env_files,omitempty"`
 }
 
 // Service is one service as its files have it in Git and as Docker runs it

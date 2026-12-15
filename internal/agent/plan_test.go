@@ -73,6 +73,30 @@ volumes:
 	if blocks, ok := serviceBlocks("services:\n"); !ok || len(blocks) != 0 {
 		t.Errorf("no services: %v %v", blocks, ok)
 	}
+
+	// A line of a block scalar is no comment, though it starts with #, and
+	// a blank line in it does not end it.
+	scalar := "services:\n  web:\n    command: |\n      run\n\n      # a line of the script\n  db:\n    entrypoint:\n      - >-\n        a\n        # b\n    image: x\n"
+	if blocks, ok := serviceBlocks(scalar); !ok || blocks["web"].end != 6 || blocks["db"].end != 12 || !strings.HasSuffix(blocks["web"].text, "# a line of the script\n") {
+		t.Errorf("block scalars: %+v %v", blocks, ok)
+	}
+	for _, line := range []string{"command: |", "command: >-", "- |", "- key: |2", "x: | # note"} {
+		if !scalarStart.MatchString(line) {
+			t.Errorf("%q starts no block scalar", line)
+		}
+	}
+	for _, line := range []string{"command: echo a > b", "command: a |", "# x: |", "image: x"} {
+		if scalarStart.MatchString(line) {
+			t.Errorf("%q starts a block scalar", line)
+		}
+	}
+
+	// sets looks at the service's own keys only.
+	profiled := block{text: "  web:\n    image: x\n    profiles:\n      - jobs\n"}
+	nested := block{text: "  web:\n    image: x\n    labels:\n      profiles: no\n"}
+	if !profiled.sets("profiles") || nested.sets("profiles") || (block{}).sets("profiles") {
+		t.Error("sets profiles")
+	}
 }
 
 func TestTouching(t *testing.T) {

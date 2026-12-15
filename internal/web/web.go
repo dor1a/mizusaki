@@ -409,13 +409,14 @@ type diffView struct {
 	Key   string
 	Files []diffFile
 	Cut   bool
-	// Elsewhere is how many more files changed, not shown.
-	Elsewhere int
-	Err       string
+	// Elsewhere is how many more files changed, not shown, and EnvFiles
+	// how many env files.
+	Elsewhere, EnvFiles int
+	Err                 string
 }
 
 func diffKey(d protocol.Diff) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s", d.Elsewhere, d.Text))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%d\x00%s", d.Elsewhere, d.EnvFiles, d.Text))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -437,7 +438,7 @@ func (s *Server) appDiff(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	default:
-		v.Key, v.Files, v.Cut, v.Elsewhere = diffKey(d), parseDiff(d.Text), d.Cut, d.Elsewhere
+		v.Key, v.Files, v.Cut, v.Elsewhere, v.EnvFiles = diffKey(d), parseDiff(d.Text), d.Cut, d.Elsewhere, d.EnvFiles
 	}
 	s.render(w, http.StatusOK, "app-diff", v)
 }

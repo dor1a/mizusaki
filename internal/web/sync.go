@@ -30,9 +30,13 @@ type syncForm struct {
 	// question to confirm went by.
 	Commit string
 	// Confirm is what was typed to confirm prune, and Forced is set once
-	// force was confirmed.
+	// force was confirmed. Removes are the containers the question to
+	// confirm prune named, and Unsure is set when it said prune can remove
+	// more.
 	Confirm string
 	Forced  bool
+	Removes []string
+	Unsure  bool
 	// Msg is why the panel shows again.
 	Msg string
 }
@@ -47,8 +51,25 @@ func readSyncForm(r *http.Request) (syncForm, error) {
 		Force: r.PostFormValue("force") == "1", DryRun: r.PostFormValue("dry_run") == "1",
 		Commit:  strings.TrimSpace(r.PostFormValue("commit")),
 		Confirm: strings.TrimSpace(r.PostFormValue("confirm")), Forced: r.PostFormValue("forced") == "1",
-		Services: names(r.PostForm["services"]), Shown: names(r.PostForm["shown"])}
+		Services: names(r.PostForm["services"]), Shown: names(r.PostForm["shown"]),
+		Removes: names(r.PostForm["removes"]), Unsure: r.PostFormValue("unsure") == "1"}
 	return f, nil
+}
+
+// confirmed tells whether the question to confirm prune was answered for
+// plan: for its commit, with every container it removes named, and with it
+// said that it can remove more when it can. A form that did not come from
+// the question has none of that.
+func (f syncForm) confirmed(plan protocol.Plan) bool {
+	if f.Confirm != "prune" || f.Commit == "" || f.Commit != plan.To || plan.Unsure && !f.Unsure {
+		return false
+	}
+	for _, c := range plan.Removes {
+		if !slices.Contains(f.Removes, c) {
+			return false
+		}
+	}
+	return true
 }
 
 // names are the names of a form's fields, once each.
@@ -248,7 +269,10 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "node", v)
 		return
 	}
-	if f.Prune && f.Confirm != "prune" || f.Force && !f.Forced {
+	if f.Prune || f.Force {
+		// What prune removes is worked out again each time, so what was
+		// confirmed is what the sync goes by, and a form that skipped the
+		// question gets it.
 		var plan protocol.Plan
 		if f.Prune {
 			if plan, err = a.Plan(ctx, app, req); err != nil {
@@ -262,14 +286,28 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 				v.Moved = f.Commit
 			}
 			v.Form.Commit = plan.To
+		} else if f.Commit == "" {
+			v.Form.Commit = v.Want()
 		}
-		if (len(plan.Removes) > 0 || plan.Unsure) && f.Confirm != "prune" || f.Force && !f.Forced {
+		pruneOK := !f.Prune || len(plan.Removes) == 0 && !plan.Unsure || f.confirmed(plan)
+		forceOK := !f.Force || f.Forced && f.Commit != ""
+		if !pruneOK || !forceOK {
 			v.Kind, v.Plan = "confirm", &plan
 			if f.Confirm != "" && f.Confirm != "prune" {
 				v.Form.Msg = "Type prune to remove them."
 			}
 			s.render(w, http.StatusOK, "node", v)
 			return
+		}
+		if f.Prune {
+			if req.Commit == "" {
+				req.Commit = plan.To
+			}
+			// The agent refuses to remove a container prune was not shown
+			// to, unless it was shown that prune can remove more.
+			if !plan.Unsure {
+				req.Checked, req.Removes = true, slices.Clone(plan.Removes)
+			}
 		}
 	}
 	run, err := a.Sync(ctx, app, req)

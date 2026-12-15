@@ -210,6 +210,11 @@ func (c *Client) Literal(ctx context.Context, stack string) (map[string]bool, er
 	if err != nil {
 		return nil, err
 	}
+	return LiteralOf(services), nil
+}
+
+// LiteralOf is Literal for the services Written read.
+func LiteralOf(services map[string]Written) map[string]bool {
 	literal := map[string]bool{}
 	for _, s := range services {
 		for _, v := range s.Volumes {
@@ -218,5 +223,5 @@ func (c *Client) Literal(ctx context.Context, stack string) (map[string]bool, er
 			}
 		}
 	}
-	return literal, nil
+	return literal
 }

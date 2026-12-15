@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/run"
 	"github.com/dor1a/mizusaki/internal/status"
@@ -32,6 +33,9 @@ type follower struct {
 	targets         map[string][]string    // the targets of the binds as the files have them, when not /m0, /m1, ...
 	started         map[string][]time.Time // when the containers of a stack started, when not one an hour from now
 	broken          map[string]bool        // stacks whose files Compose cannot read
+	services        map[string][]string    // the services of a stack in its default profiles, when not web alone
+	profiled        map[string][]string    // the services of a stack in its other profiles
+	labels          map[string]string      // the labels of every service, as JSON, when not none
 	api             *API
 }
 
@@ -41,7 +45,7 @@ func newFollower(t *testing.T) *follower {
 	}
 	f := &follower{t: t, upstream: filepath.Join(t.TempDir(), "upstream"), clone: filepath.Join(t.TempDir(), "clone"),
 		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}, targets: map[string][]string{}, started: map[string][]time.Time{},
-		broken: map[string]bool{}}
+		broken: map[string]bool{}, services: map[string][]string{}, profiled: map[string][]string{}, labels: map[string]string{}}
 	f.git(t.TempDir(), "init", "-q", "-b", "main", f.upstream)
 	f.commit(f.upstream, map[string]string{"h1/10-edge/docker-compose.yml": "a\n", "h1/50-apps/docker-compose.yml": "a\n", "h1/shared/x": "a\n"})
 	if err := os.Symlink("shared", filepath.Join(f.upstream, "h1/link")); err != nil {
@@ -124,7 +128,13 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 		}
 		out = "[" + strings.Join(list, ",") + "]"
 	case slices.Contains(args, "--hash"):
-		out = "web h\n"
+		name := strings.Split(args[2], "/")[1]
+		for _, svc := range f.serviceNames(name) {
+			out += svc + " h\n"
+		}
+	case slices.Contains(args, "--services"):
+		name := strings.Split(args[2], "/")[1]
+		out = strings.Join(slices.Concat(f.serviceNames(name), f.profiled[name]), "\n") + "\n"
 	default:
 		name := strings.Split(args[2], "/")[1]
 		if f.broken[name] {
@@ -142,9 +152,25 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 			}
 			binds = append(binds, fmt.Sprintf(`{"type":"bind","source":%q,"target":%q}`, filepath.Join(dir, b), target))
 		}
-		out = fmt.Sprintf(`{"name":%q,"services":{"web":{"restart":"always","volumes":[%s]}}}`, name, strings.Join(binds, ","))
+		labels := f.labels[name]
+		if labels == "" {
+			labels = "{}"
+		}
+		var services []string
+		for _, svc := range f.serviceNames(name) {
+			services = append(services, fmt.Sprintf(`%q:{"restart":"always","labels":%s,"volumes":[%s]}`, svc, labels, strings.Join(binds, ",")))
+		}
+		out = fmt.Sprintf(`{"name":%q,"services":{%s}}`, name, strings.Join(services, ","))
 	}
 	return []byte(out), "", nil
+}
+
+// serviceNames are the services of a stack in its default profiles.
+func (f *follower) serviceNames(stack string) []string {
+	if names, ok := f.services[stack]; ok {
+		return names
+	}
+	return []string{"web"}
 }
 
 // report asks for a new report and returns it with "stack: files" for each
@@ -379,4 +405,50 @@ func TestReview2Agent(t *testing.T) {
 	if f.get("/api/v1/stacks/50-apps/mounts", &m); len(m["web"]) != 2 || m["web"][0].Tracked != -1 || m["web"][1].Tracked != 1 {
 		t.Errorf("18: %+v", m)
 	}
+}
+
+// TestMountRecord has a file a container mounts go, when what the last sync
+// noted is of other containers, or of none.
+func TestMountRecord(t *testing.T) {
+	ctx := context.Background()
+	web := func(t *testing.T, f *follower) status.Service {
+		t.Helper()
+		r, _ := f.report()
+		i := slices.IndexFunc(r.Stacks, func(st status.Stack) bool { return st.Name == "50-apps" })
+		if i < 0 || len(r.Stacks[i].Services) == 0 {
+			t.Fatalf("no web in %+v", r.Stacks)
+		}
+		return r.Stacks[i].Services[0]
+	}
+
+	t.Run("a container made again by hand", func(t *testing.T) {
+		f := newFollower(t)
+		f.binds["50-apps"] = []string{"shared"}
+		d := history.Deployed{Commit: "c", At: time.Now(), Services: map[string]history.Service{
+			"web": {Containers: []string{"made-before"}, Files: map[string]string{"shared/x": "sum"}}}}
+		if err := f.api.agent.history.SetDeployed("50-apps", d); err != nil {
+			t.Fatal(err)
+		}
+		if s := web(t, f); s.Sync != status.Synced {
+			t.Fatalf("before: %+v", s)
+		}
+		f.git(f.upstream, "rm", "-q", "h1/shared/x")
+		f.commit(f.upstream, nil)
+		f.git(f.clone, "pull", "-q")
+		if s := web(t, f); s.Sync != status.OutOfSync || !s.Mounts {
+			t.Errorf("with shared/x gone: %+v", s)
+		}
+	})
+
+	t.Run("one left alone with files changed", func(t *testing.T) {
+		f := newFollower(t)
+		f.binds["50-apps"] = []string{"shared"}
+		f.started["50-apps"] = []time.Time{time.Now().Add(-time.Hour)}
+		f.commit(f.upstream, map[string]string{"h1/shared/x": "b\n"})
+		f.git(f.clone, "pull", "-q")
+		kept, err := f.api.agent.unrecorded(ctx, "50-apps", []string{"db"})
+		if err != nil || kept["web"].Files["shared/x"] != changedFile {
+			t.Errorf("noted: %+v, %v", kept, err)
+		}
+	})
 }

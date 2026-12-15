@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/dor1a/mizusaki/internal/buildinfo"
+	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/protocol"
@@ -367,6 +368,11 @@ func (s *API) startWith(stack string, req protocol.SyncRequest, auto bool) (hist
 	if err := asked(req, target(r)); err != nil {
 		return history.Run{}, nil, &refusal{http.StatusConflict, err.Error(), false}
 	}
+	// What prune would remove can have grown since it was shown. The sync
+	// looks again before it brings the stack up.
+	if err := s.shownPrune(ctx, r, stack, req); err != nil {
+		return history.Run{}, nil, &refusal{http.StatusConflict, err.Error(), false}
+	}
 	if auto {
 		if why := autoWhy(r); why != "" {
 			return history.Run{}, nil, &refusal{http.StatusConflict, why, false}
@@ -441,10 +447,50 @@ func target(r protocol.Report) string {
 
 // sync starts a sync of one stack (R29) and answers before it ends. A dry
 // run is answered with what a sync would do (R47).
+// shownPrune says when a sync that req asks for, shown what prune removes,
+// would remove more, going by the report r of now.
+func (s *API) shownPrune(ctx context.Context, r protocol.Report, stack string, req protocol.SyncRequest) error {
+	if !req.Checked {
+		return nil
+	}
+	prune := req.Prune != nil && *req.Prune
+	if req.Prune == nil {
+		settings, err := s.agent.settings(ctx, target(r))
+		if err != nil {
+			return err
+		}
+		prune = settings.IsPrune(r.Checkout.Prefix, stack)
+	}
+	i := slices.IndexFunc(r.Stacks, func(st status.Stack) bool { return st.Name == stack })
+	if !prune || i < 0 {
+		return nil
+	}
+	st := r.Stacks[i]
+	var proj *compose.Project
+	if _, p, err := s.agent.one(ctx, stack); err == nil {
+		proj = &p
+	}
+	ch, err := s.agent.changes(ctx, r, st, proj)
+	if err != nil {
+		return err
+	}
+	if ch.unsure {
+		return errors.New("which containers prune removes is not known now; look at it again")
+	}
+	removes, err := s.agent.removes(ctx, st, proj, ch)
+	if err != nil {
+		return err
+	}
+	if more := unshown(req, removes); len(more) > 0 {
+		return errUnshown(more)
+	}
+	return nil
+}
+
 func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 	stack := req.PathValue("stack")
 	var body protocol.SyncRequest
-	if err := json.NewDecoder(io.LimitReader(req.Body, 16<<10)).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(req.Body, 64<<10)).Decode(&body); err != nil {
 		fail(w, http.StatusBadRequest, "the request is not a sync request")
 		return
 	}
@@ -455,6 +501,10 @@ func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 	}
 	if len(body.Services) > maxServices {
 		fail(w, http.StatusBadRequest, fmt.Sprintf("a sync takes up to %d services", maxServices))
+		return
+	}
+	if len(body.Removes) > maxRemoves || slices.ContainsFunc(body.Removes, func(c string) bool { return len(c) > 2*maxUser }) {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("a sync is shown up to %d containers to remove", maxRemoves))
 		return
 	}
 	for _, name := range body.Services {
@@ -496,8 +546,12 @@ func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 // serviceName is the shape of a Compose service's name.
 var serviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
 
-// maxServices is the most services a sync is asked for by name.
-const maxServices = 200
+// maxServices is the most services a sync is asked for by name, and
+// maxRemoves the most containers it is shown prune removes.
+const (
+	maxServices = 200
+	maxRemoves  = 1000
+)
 
 // chosenIn says why the services a sync is asked for are not the stack's,
 // going by the report r.

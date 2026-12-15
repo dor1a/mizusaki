@@ -660,12 +660,23 @@ func TestSyncPanel(t *testing.T) {
 	if wrong := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=yes")); !strings.Contains(wrong, "Type prune to remove them.") {
 		t.Errorf("a wrong word: %s", wrong)
 	}
-	w := postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=prune")
+	// A form that did not come from the question gets it: one with no
+	// commit, or that does not name what prune removes.
+	n = len(asked)
+	for _, form := range []string{all + "&prune=1&confirm=prune", all + "&prune=1&confirm=prune&commit=bbbbbbbbbb", all + "&prune=1&confirm=prune&removes=former-1"} {
+		if again := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", form)); !strings.Contains(again, "Prune 1 container?") {
+			t.Errorf("%s: %s", form, again)
+		}
+	}
+	if slices.ContainsFunc(asked[n:], func(r protocol.SyncRequest) bool { return !r.DryRun }) {
+		t.Errorf("a sync started without the question: %+v", asked[n:])
+	}
+	w := postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=prune&commit=bbbbbbbbbb&removes=former-1")
 	has("started", body(w), "Sync status", "Take the host&#39;s lock", `data-poll="1000"`)
 	if !strings.Contains(w.Header().Get("HX-Trigger-After-Swap"), `"mizusaki-open": "op"`) || w.Header().Get("HX-Trigger") != "synced" {
 		t.Errorf("HX-Trigger %q, after the swap %q", w.Header().Get("HX-Trigger"), w.Header().Get("HX-Trigger-After-Swap"))
 	}
-	if r := asked[len(asked)-1]; r.DryRun || r.Prune == nil || !*r.Prune || r.Force || r.Services != nil {
+	if r := asked[len(asked)-1]; r.DryRun || r.Prune == nil || !*r.Prune || r.Force || r.Services != nil || !r.Checked || !slices.Equal(r.Removes, []string{"former-1"}) || r.Commit != "bbbbbbbbbb" {
 		t.Errorf("sync asked %+v", r)
 	}
 
@@ -673,8 +684,11 @@ func TestSyncPanel(t *testing.T) {
 	if force := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&services=a")); !strings.Contains(force, "Synchronize with force?") || len(asked) != n {
 		t.Errorf("force to confirm: %s, asked %+v", force, asked[n:])
 	}
-	postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&forced=1&services=a")
-	if r := asked[len(asked)-1]; !r.Force || r.Prune == nil || *r.Prune || !slices.Equal(r.Services, []string{"a"}) {
+	if again := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&forced=1&services=a")); !strings.Contains(again, "Synchronize with force?") || len(asked) != n {
+		t.Errorf("force with no commit: %s, asked %+v", again, asked[n:])
+	}
+	postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&forced=1&services=a&commit=bbbbbbbbbb")
+	if r := asked[len(asked)-1]; !r.Force || r.Prune == nil || *r.Prune || !slices.Equal(r.Services, []string{"a"}) || r.Checked {
 		t.Errorf("forced sync of a asked %+v", r)
 	}
 	// What the panel showed decides what all is, not the status of now: with
@@ -697,9 +711,16 @@ func TestSyncPanel(t *testing.T) {
 	editPlan = func(p *protocol.Plan) { p.Removes, p.Unsure = nil, true }
 	n = len(asked)
 	unsure := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1"))
-	has("prune, unsure", unsure, "Prune?", "which more containers prune removes is not known", `name="confirm"`)
+	has("prune, unsure", unsure, "Prune?", "which more containers prune removes is not known", `name="confirm"`, `name="unsure" value="1"`)
 	if len(asked) != n+1 || !asked[n].DryRun {
 		t.Errorf("prune, unsure, asked %+v", asked[n:])
+	}
+	if again := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=prune&commit=bbbbbbbbbb")); !strings.Contains(again, "Prune?") {
+		t.Errorf("unsure, not said so: %s", again)
+	}
+	postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=prune&commit=bbbbbbbbbb&unsure=1")
+	if r := asked[len(asked)-1]; r.DryRun || r.Checked {
+		t.Errorf("unsure, confirmed, asked %+v", r)
 	}
 	editPlan = nil
 

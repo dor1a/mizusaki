@@ -75,6 +75,7 @@
   <ul class="plain">{{range .Removes}}<li><code>{{.}}</code></li>{{end}}</ul>
   {{else}}<h3 class="section-title">Prune?</h3>{{end}}
   {{if .Unsure}}<p class="warn-text">The files do not tell which services Git no longer has, so which more containers prune removes is not known: it removes those of every one.</p>{{end}}
+  {{range .Removes}}<input type="hidden" name="removes" value="{{.}}">{{end}}{{if .Unsure}}<input type="hidden" name="unsure" value="1">{{end}}
   <label class="confirm">Type <code>prune</code> to remove them <input type="text" name="confirm" autocomplete="off" spellcheck="false" required></label>
   {{end}}{{end}}
   {{if .Form.Force}}
@@ -115,6 +116,7 @@
 {{if $.PlanDiff}}{{template "diff-files" $.PlanDiff}}{{else}}<p class="muted">Git changes no file of {{$.App}}.</p>{{end}}
 {{if .Diff.Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
 {{with .Diff.Elsewhere}}<p class="muted">{{many . "more file"}} changed too. They are not shown: a value from an env file can say where they are.</p>{{end}}
+{{with .Diff.EnvFiles}}<p class="muted">{{many . "env file"}} changed too. {{if eq . 1}}It is{{else}}They are{{end}} not shown: env files hold values.</p>{{end}}
 <form class="sync-form" hx-post="/apps/{{seg $.Host}}/{{seg $.App}}/sync" hx-target="#drawer-content" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
   {{template "sync-hidden" $}}
   <div class="form-actions"><button type="submit" class="btn primary"{{if .Refused}} disabled{{end}}>Synchronize</button><button type="button" class="btn" data-node="sync">Back</button></div>
@@ -187,8 +189,10 @@
 {{if $.GitDiff}}<p class="muted small">What Git changes against the checkout, <code>{{short .From}}</code> → <code>{{short .Commit}}</code>: the part of <code>{{.File}}</code> that touches the service, and the files it mounts.</p>
 {{template "diff-files" $.GitDiff}}
 {{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
-{{else if not .Hidden}}<p class="muted">Git changes nothing in this service{{if .From}} since the checkout's <code>{{short .From}}</code>{{end}}.</p>{{end}}
+{{else if not (or .Hidden .EnvFiles)}}<p class="muted">Git changes nothing in this service{{if .From}} since the checkout's <code>{{short .From}}</code>{{end}}.</p>{{end}}
 {{with .Hidden}}<p class="muted">{{many . "file"}} it mounts change{{if eq . 1}}s{{end}} too, at a path a variable picks. They are not shown: a value from an env file says where they are.</p>{{end}}
+{{with .EnvFiles}}<p class="muted">{{many . "env file"}} it mounts change{{if eq . 1}}s{{end}} too. {{if eq . 1}}It is{{else}}They are{{end}} not shown: env files hold values.</p>{{end}}
+{{if .Ignored}}<p class="muted small">The service reads its files again by itself (<code>mizusaki.files: ignore</code>), so a sync does not recreate it for them.</p>{{end}}
 {{end}}
 {{- end}}
 

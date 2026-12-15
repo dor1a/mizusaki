@@ -105,9 +105,9 @@ func (a *Agent) check(ctx context.Context, r protocol.Report, stack string) erro
 	return a.owned(ctx)
 }
 
-// untracked says when the checkout has files Git does not track where the
-// commits from one commit to tip add some: bringing it up to Git would stop
-// there.
+// untracked says when the checkout has what Git does not track where the
+// commits from one commit to tip add files: bringing it up to Git would stop
+// there. It names the paths in Git only.
 func (a *Agent) untracked(ctx context.Context, from, tip string) error {
 	added, err := a.source.Added(ctx, from, tip)
 	if err != nil {
@@ -121,9 +121,9 @@ func (a *Agent) untracked(ctx context.Context, from, tip string) error {
 	case 0:
 		return nil
 	case 1:
-		return fmt.Errorf("the checkout has %s, which Git does not track and the commits in Git add; move it away first", in[0])
+		return fmt.Errorf("the checkout has something Git does not track at %s, where the commits in Git add a file; move it away first", in[0])
 	default:
-		return fmt.Errorf("the checkout has %d files that Git does not track and the commits in Git add, %s among them; move them away first", len(in), in[0])
+		return fmt.Errorf("the checkout has something Git does not track at %d paths where the commits in Git add files, %s among them; move it away first", len(in), in[0])
 	}
 }
 
@@ -384,6 +384,17 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncReq
 			return "", p.end(fmt.Errorf("Git has no service %s in %s any more", name, run.Stack))
 		}
 	}
+	// Prune removes the orphans of the files the checkout has now, and no
+	// more than it was shown.
+	if prune {
+		var removes []string
+		for _, o := range st.Orphans {
+			removes = append(removes, ctrLabel(o.Service, o.Container.Number, o.ID))
+		}
+		if more := unshown(req, removes); len(more) > 0 {
+			return "", p.end(errUnshown(more))
+		}
+	}
 	before, err := a.containerIDs(ctx, proj.Name)
 	if err != nil {
 		return "", p.end(err)
@@ -496,9 +507,10 @@ func asked(req protocol.SyncRequest, tip string) error {
 
 // unrecorded notes the files mounted into the services a sync of only some
 // leaves alone, before the checkout is brought up to Git: for each that had
-// nothing noted and runs with the files it has. The record then tells when
-// the commits brought in change what they mount, which the times of the
-// files cannot when one is removed.
+// nothing noted. The record then tells when the commits brought in change
+// what they mount, which the times of the files cannot when one is removed.
+// A file that changed since its containers were made is noted as changed,
+// so it stays OutOfSync for it.
 func (a *Agent) unrecorded(ctx context.Context, stack string, chosen []string) (map[string]history.Service, error) {
 	d, err := a.history.Deployed(stack)
 	if err != nil {
@@ -510,6 +522,10 @@ func (a *Agent) unrecorded(ctx context.Context, stack string, chosen []string) (
 		// read.
 		return nil, nil
 	}
+	all, err := a.docker.Containers(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string]history.Service{}
 	for _, svc := range proj.Services {
 		if slices.Contains(chosen, svc.Name) {
@@ -520,16 +536,32 @@ func (a *Agent) unrecorded(ctx context.Context, stack string, chosen []string) (
 				continue
 			}
 		}
-		if i := slices.IndexFunc(st.Services, func(s status.Service) bool { return s.Name == svc.Name }); i < 0 || st.Services[i].Mounts {
+		if !slices.ContainsFunc(st.Services, func(s status.Service) bool { return s.Name == svc.Name }) {
 			continue
 		}
 		files, err := a.mounted(ctx, stack, svc)
 		if err != nil {
 			return nil, err
 		}
+		changed := map[string]bool{}
+		for _, ct := range all {
+			if ct.Project != proj.Name || ct.Service != svc.Name {
+				continue
+			}
+			list, err := a.changed(ctx, stack, svc, ct, d)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range list {
+				changed[f] = true
+			}
+		}
 		rec := history.Service{Files: map[string]string{}}
 		for f, m := range files {
-			if m.sum != missing {
+			switch {
+			case changed[f]:
+				rec.Files[f] = changedFile
+			case m.sum != missing:
 				rec.Files[f] = m.sum
 			}
 		}
@@ -537,6 +569,11 @@ func (a *Agent) unrecorded(ctx context.Context, stack string, chosen []string) (
 	}
 	return out, nil
 }
+
+// changedFile is what is noted of a file that changed after the containers
+// of a service were made, when nothing was noted of it before: no file
+// holds it, so the service stays OutOfSync for it.
+const changedFile = "changed"
 
 // doneOf is what a sync did to each service: those of the files in the
 // order of their names, then those gone from them whose containers went.

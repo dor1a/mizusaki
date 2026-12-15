@@ -219,4 +219,29 @@ func TestE2ESyncOptions(t *testing.T) {
 	if run.Result != history.Succeeded || !run.Options.Prune || ids("watcher") != "" || did(run, "watcher") != history.Removed {
 		t.Errorf("prune on: %+v", run)
 	}
+
+	// 5. A service outside the default profiles that Git no longer has:
+	// prune names its container, and removes no more than it was shown.
+	h.sh("docker compose --env-file .env -f ./50-apps/docker-compose.yml --profile batch up -d batch")
+	batch := func() string {
+		return strings.TrimSpace(h.sh("docker ps -aq --filter label=com.docker.compose.project=50-apps --filter label=com.docker.compose.service=batch"))
+	}
+	if batch() == "" {
+		t.Fatal("batch did not run")
+	}
+	inGit(`sed -i '/^  batch:/,/^volumes:/{/^volumes:/!d}' 50-apps/docker-compose.yml`)
+	plan = protocol.Plan{}
+	call("POST", "/api/v1/stacks/50-apps/sync", protocol.SyncRequest{User: "tester", DryRun: true, Prune: &on}, &plan)
+	if !slices.Equal(plan.Removes, []string{"batch-1"}) || plan.Unsure {
+		t.Errorf("dry run with batch gone: %+v", plan)
+	}
+	var no protocol.Error
+	if code := call("POST", "/api/v1/stacks/50-apps/sync", protocol.SyncRequest{User: "tester", Prune: &on, Checked: true, Commit: plan.To}, &no); code != http.StatusConflict ||
+		!strings.Contains(no.Error, "prune would remove batch-1") || batch() == "" {
+		t.Errorf("a sync not shown batch-1: %d %+v", code, no)
+	}
+	run = sync("prune shown batch-1", protocol.SyncRequest{Prune: &on, Checked: true, Removes: plan.Removes, Commit: plan.To})
+	if run.Result != history.Succeeded || batch() != "" {
+		t.Errorf("prune shown batch-1: %+v, batch %q", run, batch())
+	}
 }

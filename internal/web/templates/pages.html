@@ -106,7 +106,7 @@
     <thead><tr><th class="c-name">Application</th><th class="c-health">Health</th><th class="c-sync">Sync</th><th class="c-svc">Services</th><th>Deployed</th><th class="c-auto">Auto sync</th><th class="c-last">Last sync</th></tr></thead>
     <tbody>{{range .Apps}}{{template "app-row" .}}{{end}}</tbody>
   </table></div>
-  {{end}}{{else if not .Err}}<p class="msg muted">No applications on this host.</p>{{end}}
+  {{end}}{{else if not .Err}}<p class="msg muted">No applications on this host.{{if $.Query.Host}} <a href="{{$.ClearHref}}" data-clear>Show all applications</a>{{end}}</p>{{end}}
 </section>
 {{end}}{{end}}
 {{if .Empty}}<div class="card muted">No application matches these filters. <a href="{{.ClearHref}}" data-clear>Show all applications</a></div>{{end}}
@@ -488,6 +488,7 @@
 {{template "diff-files" .Files}}
 {{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
 {{with .Elsewhere}}<p class="muted">{{many . "more file"}} changed too. They are not shown: a value from an env file can say where they are.</p>{{end}}
+{{with .EnvFiles}}<p class="muted">{{many . "env file"}} changed too. {{if eq . 1}}It is{{else}}They are{{end}} not shown: env files hold values.</p>{{end}}
 </div>
 {{- end}}
 

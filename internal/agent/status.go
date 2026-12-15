@@ -502,19 +502,28 @@ func (a *Agent) where(ctx context.Context, prefix, commit, stack string) (named,
 	return a.paths(ctx, prefix, commit, stack, p)
 }
 
-// literalSet is what Literal said of a stack, and of what.
+// literalSet is what the files of a stack say as written, and of what:
+// which bind sources they give without a variable, and where the env_file
+// entries of its services are, as Compose resolves them.
 type literalSet struct {
 	key string
 	set map[string]bool
+	env []string
 }
 
-// literal is what compose.Literal says of a stack. It is kept while the
-// checkout's commit and the stack's Compose file stay the same, since each
-// time runs Compose. nil when it cannot be read.
+// literal is what compose.Literal says of a stack. nil when it cannot be
+// read.
 func (a *Agent) literal(ctx context.Context, commit, stack string) map[string]bool {
+	return a.asWritten(ctx, commit, stack).set
+}
+
+// asWritten reads the files of a stack as written. It is kept while the
+// checkout's commit and the stack's Compose file stay the same, since each
+// time runs Compose. It is empty when they cannot be read.
+func (a *Agent) asWritten(ctx context.Context, commit, stack string) literalSet {
 	data, err := os.ReadFile(filepath.Join(a.dir, stack, compose.File))
 	if err != nil {
-		return nil
+		return literalSet{}
 	}
 	sum := sha256.Sum256(data)
 	key := commit + " " + hex.EncodeToString(sum[:])
@@ -522,16 +531,22 @@ func (a *Agent) literal(ctx context.Context, commit, stack string) map[string]bo
 	kept, ok := a.literals[stack]
 	a.literalMu.Unlock()
 	if ok && kept.key == key {
-		return kept.set
+		return kept
 	}
-	set, err := a.compose.Literal(ctx, stack)
+	services, err := a.compose.Written(ctx, stack)
 	if err != nil {
-		return nil
+		return literalSet{}
+	}
+	got := literalSet{key: key, set: compose.LiteralOf(services)}
+	for _, w := range services {
+		for _, f := range w.EnvFiles {
+			got.env = append(got.env, f.Path)
+		}
 	}
 	a.literalMu.Lock()
-	a.literals[stack] = literalSet{key: key, set: set}
+	a.literals[stack] = got
 	a.literalMu.Unlock()
-	return set
+	return got
 }
 
 // added are the stacks Git has for this host and the checkout does not.
@@ -596,7 +611,9 @@ func (a *Agent) stack(ctx context.Context, name, version string, p compose.Proje
 // since ct was made, by their path in the host's directory. When the last sync made ct,
 // the files are compared with what it recorded of them (R31), which also
 // finds one a pull deleted. Otherwise the time a file was written, which a
-// pull sets only on the files it changes, stands in for that.
+// pull sets only on the files it changes, stands in for that, and a file
+// the record has that is gone counts as well: a container made by hand
+// since can have read it.
 func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, ct docker.Container, deployed *history.Deployed) ([]string, error) {
 	files, err := a.mounted(ctx, stack, s)
 	if err != nil {
@@ -604,7 +621,8 @@ func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, ct
 	}
 	var changed []string
 	add := func(f string) { changed = append(changed, f) }
-	if rec, ok := deployed.Service(s.Name); ok && rec.Has(ct.ID) {
+	rec, ok := deployed.Service(s.Name)
+	if ok && rec.Has(ct.ID) {
 		for _, f := range slices.Sorted(maps.Keys(files)) {
 			if was, ok := rec.Files[f]; !ok || was != files[f].sum {
 				add(f)
@@ -620,6 +638,13 @@ func (a *Agent) changed(ctx context.Context, stack string, s compose.Service, ct
 	for _, f := range slices.Sorted(maps.Keys(files)) {
 		if m := files[f]; m.sum == missing || m.written.After(ct.StartedAt) {
 			add(f)
+		}
+	}
+	if ok {
+		for _, f := range slices.Sorted(maps.Keys(rec.Files)) {
+			if _, there := files[f]; !there {
+				add(f)
+			}
 		}
 	}
 	return changed, nil

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/dor1a/mizusaki/internal/compose"
+	"github.com/dor1a/mizusaki/internal/docker"
+	"github.com/dor1a/mizusaki/internal/git"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/status"
 )
@@ -76,7 +79,11 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 	if pl.Diff, err = s.stackDiff(ctx, r, st); err != nil {
 		return protocol.Plan{}, err
 	}
-	ch, err := a.changes(ctx, r, st, nil)
+	var proj *compose.Project
+	if _, p, err := a.one(ctx, stack); err == nil {
+		proj = &p
+	}
+	ch, err := a.changes(ctx, r, st, proj)
 	if err != nil {
 		return protocol.Plan{}, err
 	}
@@ -101,9 +108,11 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 			ps.Why = append(ps.Why, st.Services[j].Why...)
 		}
 		switch {
+		case ps.Gone:
+			// Its containers go with prune whatever is chosen, and stay
+			// without it.
 		case !chosen(name):
 			ps.Skip = true
-		case ps.Gone:
 		case req.Force:
 			ps.Recreate = true
 			ps.Why = append(ps.Why, "Force")
@@ -114,21 +123,86 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 	}
 	if pl.Prune {
 		pl.Unsure = ch.unsure
-		for _, o := range st.Orphans {
-			// A service Git has again takes its container back.
-			if !slices.Contains(ch.added, o.Service) {
-				pl.Removes = append(pl.Removes, ctrLabel(o.Service, o.Container.Number, o.ID))
-			}
-		}
-		for _, sv := range st.Services {
-			if slices.Contains(ch.gone, sv.Name) {
-				for _, c := range sv.Containers {
-					pl.Removes = append(pl.Removes, ctrLabel(sv.Name, c.Number, c.ID))
-				}
-			}
+		if pl.Removes, err = a.removes(ctx, st, proj, ch); err != nil {
+			return protocol.Plan{}, err
 		}
 	}
 	return pl, nil
+}
+
+// removes are the containers a sync with prune would remove, as the web UI
+// names them: the orphans of now, but those of a service Git has again, and
+// those of the services Git no longer has, in every profile. proj is the
+// stack's project, nil when its files cannot be read.
+func (a *Agent) removes(ctx context.Context, st status.Stack, proj *compose.Project, ch gitChange) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	add := func(service string, number int, id string) {
+		if id = short12(id); !seen[id] {
+			seen[id] = true
+			out = append(out, ctrLabel(service, number, id))
+		}
+	}
+	for _, o := range st.Orphans {
+		// A service Git has again takes its container back.
+		if !slices.Contains(ch.added, o.Service) {
+			add(o.Service, o.Container.Number, o.ID)
+		}
+	}
+	if len(ch.gone) == 0 {
+		return out, nil
+	}
+	if proj == nil {
+		// Those of the default profiles are known all the same.
+		for _, sv := range st.Services {
+			if slices.Contains(ch.gone, sv.Name) {
+				for _, c := range sv.Containers {
+					add(sv.Name, c.Number, c.ID)
+				}
+			}
+		}
+		return out, nil
+	}
+	// The status leaves out the containers of a service outside the default
+	// profiles; prune takes them too once Git no longer has it.
+	all, err := a.docker.Containers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(all, func(x, y docker.Container) int {
+		return cmp.Or(cmp.Compare(x.Service, y.Service), cmp.Compare(x.Number, y.Number), cmp.Compare(x.ID, y.ID))
+	})
+	for _, ct := range all {
+		if ct.Project == proj.Name && slices.Contains(ch.gone, ct.Service) {
+			add(ct.Service, ct.Number, ct.ID)
+		}
+	}
+	return out, nil
+}
+
+// unshown are the containers of removes that shown does not have, for a
+// sync that req asks for when it was shown what prune removes.
+func unshown(req protocol.SyncRequest, removes []string) []string {
+	if !req.Checked {
+		return nil
+	}
+	var out []string
+	for _, c := range removes {
+		if !slices.Contains(req.Removes, c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// errUnshown is a sync with prune that would remove containers it was not
+// shown to.
+func errUnshown(more []string) error {
+	what := more[0]
+	if len(more) > 1 {
+		what = fmt.Sprintf("%d containers, %s among them", len(more), more[0])
+	}
+	return fmt.Errorf("prune would remove %s, which the sync was not shown; nothing was removed, so look at it again", what)
 }
 
 // ctrLabel names a container by its service and number, as the web UI does:
@@ -147,13 +221,49 @@ func (s *API) stackDiff(ctx context.Context, r protocol.Report, st status.Stack)
 		return d, nil
 	}
 	d.From, d.To = r.Source.Base, r.Source.Commit
-	text, err := s.agent.source.Diff(ctx, d.From, d.To, st.Pending.Files)
+	files, envs := s.agent.withoutEnv(ctx, r.Checkout, st.Name, st.Pending.Files)
+	text, err := s.agent.source.Diff(ctx, d.From, d.To, files)
 	if err != nil {
 		return protocol.Diff{}, err
 	}
 	d.Text, d.Cut = cut(text, maxDiff)
-	d.Elsewhere = st.Pending.Elsewhere
+	d.Elsewhere, d.EnvFiles = st.Pending.Elsewhere, envs
 	return d, nil
+}
+
+// withoutEnv leaves out of files, from the top of the repository, those
+// that hold the values of variables, and says how many it left: what the
+// stack's services read with env_file, the host's env file, and a file named
+// as env files are (.env, .env.* and *.env, but .env.example, which names
+// the keys). Git can track one, by a slip; what it changes in it is no
+// diff's to show (R27).
+func (a *Agent) withoutEnv(ctx context.Context, c git.Checkout, stack string, files []string) ([]string, int) {
+	if len(files) == 0 {
+		return files, 0
+	}
+	named := map[string]bool{}
+	add := func(abs string) {
+		if rel, err := filepath.Rel(a.dir, abs); err == nil && filepath.IsLocal(rel) {
+			named[path.Clean(c.Prefix+filepath.ToSlash(rel))] = true
+		}
+	}
+	if a.compose.EnvFile != "" {
+		add(a.compose.EnvFile)
+	}
+	for _, f := range a.asWritten(ctx, c.Commit, stack).env {
+		add(f)
+	}
+	var out []string
+	left := 0
+	for _, f := range files {
+		base := path.Base(f)
+		if named[f] || base == ".env" || strings.HasSuffix(base, ".env") || strings.HasPrefix(base, ".env.") && base != ".env.example" {
+			left++
+			continue
+		}
+		out = append(out, f)
+	}
+	return out, left
 }
 
 // gitChange is what Git would do to the services of a stack, as the files
@@ -303,7 +413,9 @@ func under(f, dir string) bool {
 
 // gitRefuses says why a sync of stack to the commit tip in Git, from the
 // commit base, is refused before the checkout is written: Git no longer has
-// the stack, or a service chosen.
+// the stack, or a service chosen, or puts one under a profile, which a sync
+// of it alone does not run. A sync of some services is refused as well when
+// they cannot be cut out of Git's Compose file: which it has is not known.
 func (a *Agent) gitRefuses(ctx context.Context, prefix, stack, base, tip string, services []string) error {
 	file := prefix + stack + "/" + compose.File
 	after, has, err := a.blocksAt(ctx, tip, file)
@@ -313,17 +425,28 @@ func (a *Agent) gitRefuses(ctx context.Context, prefix, stack, base, tip string,
 	if !has {
 		return fmt.Errorf("Git has no %s any more", prefix+stack)
 	}
-	if len(services) == 0 || after == nil {
+	if len(services) == 0 {
 		return nil
+	}
+	if after == nil {
+		// Unchanged, it has the services the checkout has.
+		changed, err := a.source.Changed(ctx, base, tip, []string{file})
+		if err != nil || len(changed) == 0 {
+			return err
+		}
+		return fmt.Errorf("the services cannot be cut out of %s in Git, so which it has is not known; sync all of them", compose.File)
 	}
 	before, _, err := a.blocksAt(ctx, base, file)
 	if err != nil {
 		return err
 	}
 	for _, name := range services {
-		_, had := before[name]
-		if _, ok := after[name]; had && !ok {
+		b, ok := after[name]
+		switch {
+		case !ok:
 			return fmt.Errorf("Git has no service %s in %s any more", name, stack)
+		case b.sets("profiles") && !before[name].sets("profiles"):
+			return fmt.Errorf("Git puts service %s in %s under a profile, so a sync of it alone does not run it; sync all of them", name, stack)
 		}
 	}
 	return nil
@@ -334,26 +457,71 @@ func (a *Agent) gitRefuses(ctx context.Context, prefix, stack, base, tip string,
 // host's directory from the top.
 func (a *Agent) bindDirs(prefix string, svc compose.Service) []string {
 	var dirs []string
+	for _, m := range svc.Mounts {
+		if m.Type != "bind" {
+			continue
+		}
+		for _, dir := range a.sourceDirs(prefix, m.Source) {
+			if !slices.Contains(dirs, dir) {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	return dirs
+}
+
+// sourceDirs are the paths from the top of the repository of a bind's
+// source, and of what it leads to, that are in the host's directory.
+func (a *Agent) sourceDirs(prefix, source string) []string {
+	var dirs []string
 	add := func(source string) {
 		rel, err := filepath.Rel(a.dir, source)
 		if err != nil || !filepath.IsLocal(rel) {
 			return
 		}
-		dir := path.Clean(prefix + filepath.ToSlash(rel))
-		if !slices.Contains(dirs, dir) {
+		if dir := path.Clean(prefix + filepath.ToSlash(rel)); !slices.Contains(dirs, dir) {
 			dirs = append(dirs, dir)
 		}
 	}
-	for _, m := range svc.Mounts {
-		if m.Type != "bind" {
-			continue
-		}
-		add(m.Source)
-		if real, err := filepath.EvalSymlinks(m.Source); err == nil {
-			add(real)
-		}
+	add(source)
+	if real, err := filepath.EvalSymlinks(source); err == nil {
+		add(real)
 	}
 	return dirs
+}
+
+// ignoredMounts are the files under the binds of svc, a service that reads
+// its files again by itself, that Git changes, but except: by name where
+// the files give the source as it is, and only counted where a variable
+// picks it (R27). Pending leaves them out, as a sync does not make the
+// service again for them.
+func (a *Agent) ignoredMounts(ctx context.Context, r protocol.Report, stack string, svc compose.Service, except string) ([]string, int, error) {
+	literal := a.literal(ctx, r.Checkout.Commit, stack)
+	var named []string
+	hidden := 0
+	seen := map[string]bool{except: true}
+	for _, source := range svc.Binds {
+		dirs := a.sourceDirs(r.Checkout.Prefix, source)
+		if len(dirs) == 0 {
+			continue
+		}
+		changed, err := a.source.Changed(ctx, r.Source.Base, r.Source.Commit, dirs)
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, f := range changed {
+			if seen[f] {
+				continue
+			}
+			seen[f] = true
+			if literal[source] {
+				named = append(named, f)
+			} else {
+				hidden++
+			}
+		}
+	}
+	return named, hidden, nil
 }
 
 // blocksAt are the blocks of the services in a Compose file of a commit.
@@ -415,31 +583,37 @@ func (a *Agent) ServiceGit(ctx context.Context, r protocol.Report, stack, name s
 	default:
 		out.Gone = true
 	}
-	if st.Pending == nil || a.source == nil {
-		if out.Gone {
-			if j := slices.IndexFunc(st.Services, func(sv status.Service) bool { return sv.Name == name }); j < 0 {
-				return protocol.ServiceGit{}, errNoGitService
-			}
+	inCheckout := slices.ContainsFunc(st.Services, func(sv status.Service) bool { return sv.Name == name })
+	if a.source == nil || r.Source == nil || r.Source.Base == "" || r.Source.Commit == "" || r.Source.Base == r.Source.Commit {
+		// Git changes nothing against the checkout.
+		if out.Gone && !inCheckout {
+			return protocol.ServiceGit{}, errNoGitService
 		}
 		return out, nil
 	}
 	out.From = r.Source.Base
-	old, _, err := a.blocksAt(ctx, r.Source.Base, file)
-	if err != nil {
-		return protocol.ServiceGit{}, err
-	}
-	oldBlock, had := old[name]
-	if had {
-		oldRange = [2]int{oldBlock.start, oldBlock.end}
-	} else if out.Gone {
-		return protocol.ServiceGit{}, errNoGitService
-	}
 	var parts []string
-	if slices.Contains(st.Pending.Files, file) {
-		if d, done := blockDiff(file, oldBlock, newBlock); ok && old != nil && done {
+	if st.Pending != nil && slices.Contains(st.Pending.Files, file) {
+		old, _, err := a.blocksAt(ctx, r.Source.Base, file)
+		if err != nil {
+			return protocol.ServiceGit{}, err
+		}
+		oldBlock, had := old[name]
+		if had {
+			oldRange = [2]int{oldBlock.start, oldBlock.end}
+		} else if out.Gone && old != nil {
+			// Neither file has it.
+			return protocol.ServiceGit{}, errNoGitService
+		}
+		var d string
+		done := false
+		if ok && old != nil {
 			// Both files are cut into services: the service's block alone,
 			// though Git puts the change of the one next to it in the same
 			// hunk.
+			d, done = blockDiff(file, oldBlock, newBlock)
+		}
+		if done {
 			if d != "" {
 				parts = append(parts, d)
 			}
@@ -448,12 +622,15 @@ func (a *Agent) ServiceGit(ctx context.Context, r protocol.Report, stack, name s
 			if err != nil {
 				return protocol.ServiceGit{}, err
 			}
-			if !ok {
+			if !ok || old == nil {
+				// One of the two cannot be cut into services: all of it.
 				parts = append(parts, text)
 			} else if t := touching(text, oldRange, newRange); t != "" {
 				parts = append(parts, t)
 			}
 		}
+	} else if out.Gone && !inCheckout {
+		return protocol.ServiceGit{}, errNoGitService
 	}
 	if !st.New {
 		_, proj, err := a.one(ctx, stack)
@@ -461,10 +638,20 @@ func (a *Agent) ServiceGit(ctx context.Context, r protocol.Report, stack, name s
 			return protocol.ServiceGit{}, err
 		}
 		if j := slices.IndexFunc(proj.Services, func(s compose.Service) bool { return s.Name == name }); j >= 0 {
-			files, hidden, err := a.mountChanges(ctx, r, st, a.bindDirs(r.Checkout.Prefix, proj.Services[j]), file)
+			svc := proj.Services[j]
+			var files []string
+			hidden := 0
+			switch {
+			case svc.Labels[status.FilesLabel] == status.FilesIgnore:
+				out.Ignored = true
+				files, hidden, err = a.ignoredMounts(ctx, r, stack, svc, file)
+			case st.Pending != nil:
+				files, hidden, err = a.mountChanges(ctx, r, st, a.bindDirs(r.Checkout.Prefix, svc), file)
+			}
 			if err != nil {
 				return protocol.ServiceGit{}, err
 			}
+			files, out.EnvFiles = a.withoutEnv(ctx, r.Checkout, stack, files)
 			out.Hidden = hidden
 			text, err := a.source.Diff(ctx, out.From, out.Commit, files)
 			if err != nil {
@@ -509,16 +696,43 @@ type block struct {
 var (
 	servicesKey = regexp.MustCompile(`^services:\s*(#.*)?$`)
 	serviceKey  = regexp.MustCompile(`^([A-Za-z0-9._-]+|"[^"]+"|'[^']+'):\s*(&[^\s#]+\s*)?(#.*)?$`)
+	// scalarStart is a line whose value is a block scalar, | or > with its
+	// indicators, on its own or after a key or a dash.
+	scalarStart = regexp.MustCompile(`^(-\s+)?([^#\s][^#]*?:\s+)?[|>][-+1-9]{0,2}(\s+#.*)?\s*$`)
 )
+
+// indentOf is how many spaces a line starts with.
+func indentOf(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
+
+// sets says whether the block sets key for its service, as a key of its
+// own.
+func (b block) sets(key string) bool {
+	lines := strings.Split(strings.TrimSuffix(b.text, "\n"), "\n")
+	child := -1
+	for _, l := range lines[min(1, len(lines)):] {
+		t := strings.TrimSpace(l)
+		if t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		n := indentOf(l)
+		if child < 0 {
+			child = n
+		}
+		if n == child && (strings.HasPrefix(t, key+":") || strings.HasPrefix(t, `"`+key+`":`) || strings.HasPrefix(t, "'"+key+"':")) {
+			return true
+		}
+	}
+	return false
+}
 
 // serviceBlocks cuts the blocks of the services out of a Compose file as it
 // is written, by the indentation of its lines. ok is false when it cannot:
 // the services are not a top-level block, or a line under them is indented
 // less than a service. A comment just above a service goes with the one
-// before.
+// before; a line of a block scalar is no comment, though it start with #.
 func serviceBlocks(text string) (map[string]block, bool) {
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	indent := func(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
+	indent := indentOf
 	blank := func(l string) bool { t := strings.TrimSpace(l); return t == "" || strings.HasPrefix(t, "#") }
 	top := slices.IndexFunc(lines, func(l string) bool { return servicesKey.MatchString(l) })
 	if top < 0 {
@@ -526,6 +740,9 @@ func serviceBlocks(text string) (map[string]block, bool) {
 	}
 	blocks := map[string]block{}
 	level, name, start, last := -1, "", 0, 0
+	// scalar is the indentation of the line a block scalar runs under, -1
+	// when none does.
+	scalar := -1
 	flush := func() {
 		if name != "" {
 			blocks[name] = block{start: start + 1, end: last + 1, text: strings.Join(lines[start:last+1], "\n") + "\n"}
@@ -533,6 +750,16 @@ func serviceBlocks(text string) (map[string]block, bool) {
 	}
 	for i := top + 1; i < len(lines); i++ {
 		l := lines[i]
+		if scalar >= 0 {
+			if strings.TrimSpace(l) == "" {
+				continue
+			}
+			if indent(l) > scalar {
+				last = i
+				continue
+			}
+			scalar = -1
+		}
 		if blank(l) {
 			continue
 		}
@@ -559,6 +786,9 @@ func serviceBlocks(text string) (map[string]block, bool) {
 			name, start = strings.Trim(m[1], `"'`), i
 		}
 		last = i
+		if scalarStart.MatchString(l[n:]) {
+			scalar = n
+		}
 	}
 	flush()
 	return blocks, true

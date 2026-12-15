@@ -72,7 +72,8 @@ func TestListFindings(t *testing.T) {
 		{"/list?sync=Synced", nil, []string{`<div class="big">4</div>`, "5 services on 1 host", "1 shown", `Needs a look <span class="badge bad">3</span>`}, nil},
 		{"/list?q=zzz", nil, []string{"No application matches these filters", "<h2>down</h2>", `<div class="big">4</div>`}, nil},
 		{"/list?host=up", func(r *protocol.Report) { r.Stacks, r.Settings = nil, "the file is not JSON" },
-			[]string{"<h2>up</h2>", "No applications on this host.", "until the settings in Git are fixed: the file is not JSON"}, []string{"No application matches"}},
+			[]string{"<h2>up</h2>", "No applications on this host.", `<a href="/" data-clear>Show all applications</a>`, "until the settings in Git are fixed: the file is not JSON"}, []string{"No application matches"}},
+		{"/list", func(r *protocol.Report) { r.Stacks = nil }, []string{"No applications on this host."}, []string{"Show all applications"}},
 	} {
 		edit = c.edit
 		body := get(h, c.path).Body.String()

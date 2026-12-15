@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -201,10 +202,13 @@ func (r *Repo) Tracked(ctx context.Context, path string) ([]string, error) {
 	return fields(out), nil
 }
 
-// Untracked are those of paths, from the top of the repository, that are
-// files Git does not track and does not ignore. Bringing the checkout up to
-// a commit that adds one of them stops there; one Git ignores is written
-// over.
+// Untracked are the paths, of those a commit adds as files (from the top of
+// the repository), where the checkout has something Git does not track in
+// the way: a file there, a directory there with files in it, or a file
+// where the path has a directory. Bringing the checkout up to the commit
+// stops there (FastForward), for a file Git ignores as well. Each is named
+// by the path in Git, never by what the checkout has under it: a value from
+// an env file can name that (R27).
 func (r *Repo) Untracked(ctx context.Context, paths []string) ([]string, error) {
 	if len(paths) == 0 {
 		return nil, nil
@@ -215,15 +219,44 @@ func (r *Repo) Untracked(ctx context.Context, paths []string) ([]string, error) 
 	if err != nil {
 		return nil, err
 	}
-	var out []string
-	for chunk := range slices.Chunk(paths, 200) {
-		text, err := command(ctx, r.Run, top, slices.Concat([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, chunk)...)
+	added := map[string]bool{}
+	for _, p := range paths {
+		added[p] = true
+	}
+	// The directories the paths are in that the checkout has as something
+	// else.
+	notDir, looked := map[string]bool{}, map[string]bool{}
+	specs := slices.Clone(paths)
+	for _, p := range paths {
+		for d := filepath.ToSlash(filepath.Dir(p)); d != "." && d != "/" && !looked[d]; d = filepath.ToSlash(filepath.Dir(d)) {
+			looked[d] = true
+			if info, err := os.Lstat(filepath.Join(top, filepath.FromSlash(d))); err == nil && !info.IsDir() {
+				notDir[d] = true
+				specs = append(specs, d)
+			}
+		}
+	}
+	in := map[string]bool{}
+	for chunk := range slices.Chunk(specs, 200) {
+		text, err := command(ctx, r.Run, top, slices.Concat([]string{"ls-files", "--others", "-z", "--"}, chunk)...)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, fields(text)...)
+		for _, f := range fields(text) {
+			if added[f] || notDir[f] {
+				in[f] = true
+				continue
+			}
+			// A file under a path Git adds as a file: the path is named.
+			for d := filepath.ToSlash(filepath.Dir(f)); d != "." && d != "/"; d = filepath.ToSlash(filepath.Dir(d)) {
+				if added[d] {
+					in[d] = true
+					break
+				}
+			}
+		}
 	}
-	return out, nil
+	return slices.Sorted(maps.Keys(in)), nil
 }
 
 // GitDir is the absolute path of the checkout's .git directory.

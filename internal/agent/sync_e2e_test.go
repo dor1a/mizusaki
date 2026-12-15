@@ -247,11 +247,12 @@ func TestE2ESync(t *testing.T) {
 	}
 	someone("git rm -q ../.cd/mizusaki.json")
 	// A commit that adds the host's .env, which the checkout ignores, does not
-	// overwrite it.
+	// overwrite it: the fast-forward would stop there, so the sync is refused
+	// before it starts.
 	env := h.sh("cat .env")
 	at = checkout()
 	someone("echo TOKEN=from-git > .env && git add -f .env")
-	if run = sync("an ignored file in Git", http.StatusAccepted); run.Result != history.Failed || checkout() != at || h.sh("cat .env") != env {
+	if run = sync("an ignored file in Git", http.StatusConflict); !strings.Contains(run.Err, "does not track at h1/.env") || checkout() != at || h.sh("cat .env") != env {
 		t.Errorf("an ignored file in Git: %+v", run)
 	}
 	someone("git rm -q --cached .env")
