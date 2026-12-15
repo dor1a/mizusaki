@@ -211,15 +211,44 @@ func TestPages(t *testing.T) {
 		want []string
 		not  []string
 	}{
-		{"/", 200, []string{`hx-get="/hosts/up"`, `hx-get="/hosts/down"`, `href="/?host=up"><span`, `href="/" aria-current="page"`}, nil},
-		{"/?host=up", 200, []string{`hx-get="/hosts/up?services=1"`, `href="/?host=up" aria-current="true"`, "<title>up · mizusaki"}, []string{`hx-get="/hosts/down`, `href="/" aria-current`}},
-		{"/hosts/up?services=1", 200, []string{`<tr class="sub">`, "configuration differs", "the last sync failed"}, []string{"a: configuration differs"}},
+		{"/", 200, []string{`hx-get="/list" hx-include="#filters"`, `id="filters"`, `<option value="">All</option><option>up</option><option>down</option>`, `value="list" checked`,
+			`href="/?host=up"><span`, `href="/" aria-current="page"`, "/static/home.js?v=v1", `id="cards"`, `id="side-hosts"`}, []string{"selected", "Asking…</span>"}},
+		{"/?host=up&sync=OutOfSync&health=Degraded&auto=On&look=1&q=a%20b&view=tiles", 200, []string{`<option selected>up</option>`, `<option selected>OutOfSync</option>`,
+			`<option selected>Degraded</option>`, `<option selected>On</option>`, `name="look" value="1" checked`, `value="a b"`, `value="tiles" checked`,
+			`href="/?host=up" aria-current="true"`, "<title>up · mizusaki", `href="/?auto=On&amp;health=Degraded&amp;host=up&amp;look=1&amp;q=a&#43;b&amp;sync=OutOfSync&amp;view=tiles"`},
+			[]string{`href="/" aria-current`, `value="list" checked`}},
+		{"/?sync=nope&view=nope", 200, []string{`value="list" checked`}, []string{"selected"}},
 		{"/?host=nope", 404, []string{"no host of that name"}, nil},
-		{"/hosts/up", 200, []string{"4 applications", "2 OutOfSync", "2 not healthy", "1 Unknown", "2 commits ahead", "3m ago", `href="/apps/up/50-apps"`,
-			"the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",
-			"new in Git, not on the host yet", "no value for HOST"}, []string{"finished and removed", "<html"}},
-		{"/hosts/down", 200, []string{"the agent cannot be reached"}, []string{"applications", "checkout"}},
-		{"/hosts/nope", 404, []string{"no host of that name"}, nil},
+		{"/list", 200, []string{
+			// up answers; down does not.
+			"<h2>up</h2>", "checkout <code>aaaaaaa</code>", "2 behind main", "Compose 5.7.1", "4 apps", "sync window 00:50-01:30 Asia/Seoul",
+			"<h2>down</h2>", "not answering", "the agent cannot be reached",
+			// The rows.
+			`<a href="/apps/up/50-apps">50-apps</a>`, "the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",
+			"new in Git, not on the host yet", "no value for HOST", `+1 not in Git`, "<code>bbbbbbb</code> <span class=\"muted small\" title=\"fix: &lt;i&gt;y&lt;/i&gt;\">fix: &lt;i&gt;y&lt;/i&gt;</span>",
+			"1h ago", "Failed by Ann", ">prune<", ">by hand<", "Automatic sync paused by Ann 1h ago", ">Paused<", "never synced",
+			// The summary, the tip of Git and the sidebar, out of band.
+			`id="cards" hx-swap-oob="true"`, `<div class="big">4</div>`, "5 services on 1 host", "1 host not answering", `Needs a look <span class="badge bad">3</span>`,
+			`href="/?sync=OutOfSync" data-f="sync" data-v="OutOfSync" class=""><span class="sw k-warn"></span>OutOfSync <b>2</b>`,
+			`<rect class="k-warn" x="0.000" width="50.000" height="8"><title>2 OutOfSync</title></rect><rect class="k-good" x="50.000" width="25.000"`,
+			`data-v="Missing" class=""><span class="sw k-warn"></span>Missing <b>1</b>`, `data-v="Completed" class=" zero">`, `data-v="Paused" class=""><span class="sw k-warn"></span>Paused <b>1</b>`,
+			`data-v="Off" class=""><span class="sw k-none"></span>Off <b>2</b>`,
+			`id="git-tip" hx-swap-oob="true"><span class="chip" title="Bob: fix: &lt;i&gt;y&lt;/i&gt;">Git main <code>bbbbbbb</code>&nbsp;2h ago`,
+			`id="side-hosts" aria-label="Hosts" hx-swap-oob="true"`, `<span class="hn">up</span><span class="count" title="3 applications need a look">3</span>`,
+			`<span class="hn">down</span><span class="count" title="The agent does not answer">!</span>`},
+			[]string{"finished and removed", "<html", "class=\"tiles\"", "No application matches", " shown</p>"}},
+		{"/list?view=tiles", 200, []string{`<div class="tiles">`, `<article class="tile t-bad">`, `<article class="tile t-good">`, `<article class="tile t-warn">`, `<article class="tile t-none">`,
+			`href="/apps/up/50-apps?node=sync"`, `<dt>Target</dt><dd>main <code>bbbbbbb</code></dd>`}, []string{`href="/apps/up/10-edge?node=sync"`, "<table"}},
+		{"/list?sync=OutOfSync", 200, []string{"2 of 4 apps", `<div class="big">4</div>`, "5 services on 1 host, 2 shown", `href="/" data-f="sync" data-v="OutOfSync" class="on" aria-current="true"`,
+			`data-v="Synced" class=""><span class="sw k-good"></span>Synced <b>1</b>`, `data-v="Degraded" class=""><span class="sw k-bad"></span>Degraded <b>1</b>`,
+			`data-v="Healthy" class=" zero"><span class="sw k-good"></span>Healthy <b>0</b>`, `Needs a look <span class="badge bad">3</span>`},
+			[]string{`href="/apps/up/10-edge"`, `href="/apps/up/70-odd"`}},
+		{"/list?q=PROXY", 200, []string{`href="/apps/up/10-edge"`, "1 of 4 apps"}, []string{`href="/apps/up/50-apps"`}},
+		{"/list?look=1", 200, []string{"3 of 4 apps", `class="btn small on" href="/" data-f="look"`}, []string{`href="/apps/up/10-edge"`}},
+		{"/list?host=up&sync=Synced&health=Degraded&view=tiles", 200, []string{"No application matches these filters", `<a href="/?view=tiles" data-clear>`,
+			`href="/?host=up" aria-current="true"`}, []string{"<h2>down</h2>", "<h2>up</h2>"}},
+		{"/list?host=down", 200, []string{"<h2>down</h2>", "1 host not answering", `<div class="big">0</div>`}, []string{"<h2>up</h2>", "No application matches"}},
+		{"/list?sync=nope&host=nope&health=nope&auto=nope", 200, []string{`<div class="big">4</div>`, "<h2>up</h2>", "<h2>down</h2>"}, nil},
 		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`, `<a href="/?host=up">up</a>`, `data-base="/apps/up/50-apps"`,
 			`id="tree-pane"`, `id="drawer"`, "/static/tree.js?v=v1"}, nil},
 		{"/", 200, nil, []string{"tree.js"}},
@@ -285,11 +314,19 @@ func TestPages(t *testing.T) {
 			}
 		})
 	}
-	if w := get(h, "/hosts/up"); w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Security-Policy") == "" {
+	if w := get(h, "/list"); w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("HX-Replace-Url") != "" {
 		t.Errorf("headers %v", w.Header())
 	}
+	// From the page, the list puts its filters in the address (R51).
+	r := httptest.NewRequest("GET", "/list?sync=OutOfSync&q=x&view=list&host=", nil)
+	r.Header.Set("HX-Request", "true")
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("POST", "/hosts/up", nil))
+	h.ServeHTTP(w, r)
+	if got := w.Header().Get("HX-Replace-Url"); got != "/?q=x&sync=OutOfSync" {
+		t.Errorf("HX-Replace-Url %q", got)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/list", nil))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("a POST got %d", w.Code)
 	}
@@ -300,7 +337,7 @@ func TestSignIn(t *testing.T) {
 	a := auth.New(auth.Settings{PublicURL: "https://m.example.com", Issuer: "http://127.0.0.1:1", ClientID: "m", ClientSecret: "s", Group: "g",
 		GroupsClaim: "groups", Scopes: []string{"openid"}, SessionKey: []byte(strings.Repeat("k", 32))}, nil)
 	h := pages(t, a)
-	for _, path := range []string{"/", "/hosts/up", "/hosts/nope", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope",
+	for _, path := range []string{"/", "/list", "/list?host=nope", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope",
 		"/notifications", "/notifications/up", "/settings", "/settings/up"} {
 		w := get(h, path)
 		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/login?next=") || strings.Contains(w.Body.String(), "applications") {
@@ -387,8 +424,8 @@ func postForm(h http.Handler, path, site, form string) *httptest.ResponseRecorde
 func TestPause(t *testing.T) {
 	h := pages(t, nil)
 	body := func(w *httptest.ResponseRecorder) string { return w.Body.String() }
-	host := body(get(h, "/hosts/up"))
-	for _, want := range []string{"sync window 00:50-01:30 Asia/Seoul", ">auto<", ">prune<", ">paused<", "Automatic sync paused by Ann"} {
+	host := body(get(h, "/list"))
+	for _, want := range []string{"sync window 00:50-01:30 Asia/Seoul", ">On<", ">prune<", ">Paused<", "Automatic sync paused by Ann"} {
 		if !strings.Contains(host, want) {
 			t.Errorf("host page has no %q: %s", want, host)
 		}
@@ -433,7 +470,7 @@ func TestSync(t *testing.T) {
 	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, "synced by hand only") {
 		t.Errorf("a manual application: %s", st)
 	}
-	if host := body(get(h, "/hosts/up")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
+	if host := body(get(h, "/list")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
 		t.Errorf("host page: %s", host)
 	}
 

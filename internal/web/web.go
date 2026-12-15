@@ -3,8 +3,10 @@
 // not, and its syncs. A sync (R29) is the one thing they change, and only as
 // a POST from the pages themselves (R34).
 //
-// A page comes without the state, and each host's part of it loads by itself
-// with HTMX, so a host that does not answer holds up no other.
+// A page comes without the state, which loads after it with HTMX. The
+// application list asks every host at once and waits a few seconds at most
+// for each, and the other pages load each host's part by itself, so a host
+// that does not answer holds up no other for long.
 package web
 
 import (
@@ -73,6 +75,16 @@ func New(cfg Config) (*Server, error) {
 		"text":  discordText,
 		"age":   s.age,
 		"first": firstLine,
+		"tone":  tone,
+		"keys": func(name string) []string {
+			switch name {
+			case "sync":
+				return syncKeys
+			case "health":
+				return healthKeys
+			}
+			return autoKeys
+		},
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -89,7 +101,7 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", s.home)
-	app.HandleFunc("GET /hosts/{host}", s.host)
+	app.HandleFunc("GET /list", s.list)
 	app.HandleFunc("GET /apps/{host}/{app}", s.app)
 	app.HandleFunc("GET /apps/{host}/{app}/status", s.appStatus)
 	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
@@ -151,6 +163,8 @@ type page struct {
 	Notice  notice
 	// Server is the server's part of the settings page.
 	Server *serverView
+	// List is what the home page's list is filtered by.
+	List listQuery
 }
 
 func (s *Server) newPage(r *http.Request, name, title string) page {
@@ -203,85 +217,23 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) *server.Agent {
 	return nil
 }
 
-// home shows the applications of every host, or with ?host= those of one.
+// home is the application list (R49 to R51): the page with its filters as
+// the address has them, and the list itself loads from /list.
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(r, "home", "")
-	p.Shown = p.Hosts
-	if name := r.URL.Query().Get("host"); name != "" {
-		if !slices.Contains(p.Hosts, name) {
-			p = s.newPage(r, "notice", "Not found")
-			p.Notice = notice{Title: "Not found", Text: "There is no host of that name.", Home: true}
-			s.render(w, http.StatusNotFound, "notice", p)
-			return
-		}
-		p.Host, p.Title, p.Shown = name, name, []string{name}
+	if name := r.URL.Query().Get("host"); name != "" && !slices.Contains(p.Hosts, name) {
+		p = s.newPage(r, "notice", "Not found")
+		p.Notice = notice{Title: "Not found", Text: "There is no host of that name.", Home: true}
+		s.render(w, http.StatusNotFound, "notice", p)
+		return
 	}
+	p.List = readQuery(r.URL.Query(), p.Hosts)
+	p.Host, p.Title = p.List.Host, p.List.Host
 	s.render(w, http.StatusOK, "home", p)
-}
-
-// hostView is one host's part of the home page.
-type hostView struct {
-	Name   string
-	Report protocol.Report
-	Apps   []appRow
-	// These count its applications that need a look.
-	OutOfSync, Unhealthy, Unknown int
-	Err                           string
-	// Expand puts the services of each application under it, on the page of
-	// the host picked in the sidebar.
-	Expand bool
-}
-
-// Bad tells whether the host itself has a problem, whatever its applications
-// are like.
-func (v hostView) Bad() bool { return v.Err != "" || sourceIssue(v.Report.Source) != "" }
-
-// SourceIssue is why the host may not show what Git has.
-func (v hostView) SourceIssue() string { return sourceIssue(v.Report.Source) }
-
-type appRow struct {
-	status.Stack
-	Notes []string
-	More  int
 }
 
 // maxNotes is how many notes a row shows; the application's page has them all.
 const maxNotes = 3
-
-func (s *Server) host(w http.ResponseWriter, r *http.Request) {
-	a := s.agent(w, r)
-	if a == nil {
-		return
-	}
-	v := hostView{Name: a.Name, Expand: r.URL.Query().Has("services")}
-	report, err := a.Status(r.Context())
-	if err != nil {
-		if r.Context().Err() == nil {
-			s.cfg.Log.Warn("agent", "host", a.Name, "err", err)
-		}
-		v.Err = err.Error()
-		s.render(w, http.StatusOK, "host", v)
-		return
-	}
-	v.Report = report
-	for _, st := range report.Stacks {
-		row := appRow{Stack: st, Notes: notes(st, !v.Expand)}
-		if n := len(row.Notes); n > maxNotes {
-			row.Notes, row.More = row.Notes[:maxNotes], n-maxNotes
-		}
-		switch st.Sync {
-		case status.OutOfSync:
-			v.OutOfSync++
-		case status.Unknown:
-			v.Unknown++
-		}
-		if st.Health == status.Degraded || st.Health == status.Missing {
-			v.Unhealthy++
-		}
-		v.Apps = append(v.Apps, row)
-	}
-	s.render(w, http.StatusOK, "host", v)
-}
 
 // notes say why an application needs a look. The services' own are left out
 // when they show in rows of their own.

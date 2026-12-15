@@ -3,7 +3,9 @@
 // stays where it is between loads: its place, zoom and folds are kept here.
 (function () {
   "use strict";
-  var NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, DUR = 420;
+  // 100% is the scale at which the whole tree fits the pane when it opens,
+  // never above 1, and the zoom goes from there to twice that.
+  var NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, FLOOR = 0.1, DUR = 420;
   var SVGNS = "http://www.w3.org/2000/svg";
 
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -24,8 +26,8 @@
     var drawer = $("#drawer"), backdrop = $("#backdrop"), content = $("#drawer-content");
     var base = box.dataset.base;
     var nodes = new Map();
-    var root = null, s = 1, tx = 24, ty = 24, animId = 0, hoverN = null, query = "", last = "";
-    var placed = false, needCenter = false, down = null, dragged = false;
+    var root = null, s = 1, unit = 1, tx = 24, ty = 24, animId = 0, hoverN = null, query = "", last = "";
+    var placed = false, needCenter = false, needFit = false, down = null, dragged = false;
 
     // ---------- Nodes from the server ----------
 
@@ -90,7 +92,7 @@
       nodes.forEach(paint);
       if (!placed) {
         layout();
-        center();
+        fit();
         animate(true);
         placed = true;
       } else if (shape) {
@@ -210,10 +212,10 @@
       pane.style.backgroundSize = 20 * s + "px " + 20 * s + "px";
       pane.style.backgroundPosition = tx + "px " + ty + "px";
       var pct = $("#zoom-pct");
-      if (pct) pct.textContent = Math.round(s * 100) + "%";
+      if (pct) pct.textContent = Math.round(s / unit * 100) + "%";
     }
     function zoomAt(ns, cx, cy) {
-      ns = clamp(ns, ZMIN, ZMAX);
+      ns = clamp(ns, unit * ZMIN, unit * ZMAX);
       tx = cx - (cx - tx) * (ns / s);
       ty = cy - (cy - ty) * (ns / s);
       s = ns;
@@ -238,6 +240,17 @@
       tx = b.w * s + 48 > W ? 24 - b.x0 * s : (W - b.w * s) / 2 - b.x0 * s;
       ty = b.h * s + 48 > H ? H / 2 - (root.ty + NH / 2) * s : (H - b.h * s) / 2 - b.y0 * s;
       apply();
+    }
+    // fit makes the scale at which the whole tree fits the pane its 100%, and
+    // centers the tree at it. A hidden pane waits until it shows.
+    function fit() {
+      var W = pane.clientWidth, H = pane.clientHeight;
+      if (!W || !root) { needFit = true; return; }
+      needFit = false;
+      var b = bbox();
+      unit = b.w > 0 && b.h > 0 ? clamp(Math.min((W - 48) / b.w, (H - 48) / b.h), FLOOR, 1) : 1;
+      s = unit;
+      center();
     }
 
     // Past 4px a press is a drag, and the click that ends it does nothing.
@@ -346,7 +359,8 @@
         b.classList.toggle("on", b.dataset.view === view);
       });
       if (write !== false) setParam("view", view === "list" ? "list" : "");
-      if (view === "tree" && needCenter) center();
+      if (view === "tree" && needFit) fit();
+      else if (view === "tree" && needCenter) center();
     }
     box.addEventListener("click", function (e) {
       var v = e.target.closest("button[data-view]");
@@ -360,7 +374,7 @@
         case "center": center(); break;
         case "zoom-in": zoomAt(s * 1.2, cx, cy); break;
         case "zoom-out": zoomAt(s / 1.2, cx, cy); break;
-        case "zoom-reset": zoomAt(1, cx, cy); break;
+        case "zoom-reset": zoomAt(unit, cx, cy); break;
         case "fold-all": foldAll(true); break;
         case "unfold-all": foldAll(false); break;
       }

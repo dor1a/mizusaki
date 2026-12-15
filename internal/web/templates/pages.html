@@ -11,6 +11,7 @@
 <script src="{{asset "mode.js"}}"></script>
 <script src="{{asset "htmx.min.js"}}" defer></script>
 {{if eq .Page "app"}}<script src="{{asset "tree.js"}}" defer></script>{{end}}
+{{if eq .Page "home"}}<script src="{{asset "home.js"}}" defer></script>{{end}}
 </head>
 <body>
 {{if eq .Page "notice"}}
@@ -24,7 +25,7 @@
     <a href="/notifications"{{if eq .Page "notifications"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>Notifications</a>
     <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Settings</a>
   </nav>
-  <nav class="side-hosts" aria-label="Hosts">
+  <nav class="side-hosts" id="side-hosts" aria-label="Hosts">
     <h3>Hosts</h3>
     {{range .Hosts}}<a href="/?host={{.}}"{{if eq . $.Host}} aria-current="true"{{end}}><span class="hn">{{.}}</span></a>
     {{end}}
@@ -56,64 +57,124 @@
 
 {{define "home" -}}
 {{template "top" .}}
-<h1 class="title">Applications</h1>
-{{range .Shown}}
-<section class="group" id="{{.}}" hx-get="/hosts/{{seg .}}{{if $.Host}}?services=1{{end}}" hx-trigger="load, every 10s" hx-sync="this:drop">
-  <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">Asking…</span></div>
-</section>
-{{end}}
+<div class="page-head">
+  <h1 class="title">Applications</h1>
+  <span id="git-tip"></span>
+  <a class="btn" id="refresh-apps" href="{{.List.Href}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>Refresh apps</a>
+</div>
+<div class="cards" id="cards"></div>
+<form class="filters" id="filters" action="/" method="get" hx-get="/list" hx-target="#apps" hx-sync="#apps:replace" hx-trigger="change, input delay:300ms from:#f-q, submit">
+  <label>Host <select name="host"><option value="">All</option>{{range .Hosts}}<option{{if eq . $.List.Host}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Sync <select name="sync"><option value="">All</option>{{range keys "sync"}}<option{{if eq . $.List.Sync}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Health <select name="health"><option value="">All</option>{{range keys "health"}}<option{{if eq . $.List.Health}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label>Auto sync <select name="auto"><option value="">All</option>{{range keys "auto"}}<option{{if eq . $.List.Auto}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+  <label><input type="checkbox" name="look" value="1"{{if .List.Look}} checked{{end}}> Needs a look only</label>
+  <span class="grow"><input type="search" name="q" id="f-q" value="{{.List.Q}}" maxlength="100" placeholder="Search applications and services" aria-label="Search applications and services"></span>
+  <span class="seg" role="radiogroup" aria-label="View"><label><input type="radio" name="view" value="list"{{if not .List.Tiles}} checked{{end}}>List</label><label><input type="radio" name="view" value="tiles"{{if .List.Tiles}} checked{{end}}>Tiles</label></span>
+</form>
+<div id="apps" hx-get="/list" hx-include="#filters" hx-trigger="load, every 10s, refresh" hx-sync="this:queue last"><p class="muted">Asking the hosts…</p></div>
 {{template "bottom" .}}
 {{- end}}
 
-{{define "host" -}}
-<div class="group-head">
-  <span class="dot{{if .Bad}} bad{{else if or .OutOfSync .Unknown .Unhealthy}} warn{{end}}"></span>
-  <h2>{{.Name}}</h2>
-  {{if not .Err}}
-  <span class="chip">{{many (len .Apps) "application"}}</span>
-  {{if .OutOfSync}}<span class="chip warn">{{.OutOfSync}} OutOfSync</span>{{end}}
-  {{if .Unhealthy}}<span class="chip bad">{{.Unhealthy}} not healthy</span>{{end}}
-  {{if .Unknown}}<span class="chip">{{.Unknown}} Unknown</span>{{end}}
-  {{with .Report.Syncing}}<span class="chip busy">syncing {{.Stack}}{{if .Auto}} on its own{{end}}</span>{{end}}
-  {{with .Report.Window}}<span class="chip" title="No automatic sync starts in this window">sync window {{.}}</span>{{end}}
-  {{with .Report}}{{template "where" .}}{{end}}
+{{define "list" -}}
+{{range .Hosts}}{{if .Show}}
+<section class="group">
+  <div class="group-head">
+    <span class="dot{{if .Bad}} bad{{else if .Look}} warn{{end}}"></span>
+    <h2>{{.Name}}</h2>
+    {{if .Err}}<span class="chip bad">not answering</span>
+    {{else}}{{with .Report}}
+    <span class="chip" title="{{local .Time}}">agent {{ago .Time}}</span>
+    <span class="chip">checkout <code>{{short .Checkout.Commit}}</code></span>
+    {{with .Source}}{{if .Commit}}<span class="chip{{if .Behind}} warn{{end}}" title="{{.Branch}} is at {{short .Commit}}, fetched {{ago .Fetched.At}}">{{if .Behind}}{{.Behind}} behind {{.Branch}}{{else}}up to date with {{.Branch}}{{end}}</span>{{end}}{{else}}<span class="chip">Git is not followed</span>{{end}}
+    {{with .Checkout.Changed}}<span class="chip warn">{{many . "file"}} changed on the host and not committed</span>{{end}}
+    <span class="chip">Compose {{.Compose}}</span>
+    {{end}}
+    <span class="chip">{{if eq (len .Apps) (len .All)}}{{many (len .All) "app"}}{{else}}{{len .Apps}} of {{len .All}} apps{{end}}</span>
+    {{with .Report.Syncing}}<span class="chip busy">syncing {{.Stack}}{{if .Auto}} on its own{{end}}</span>{{end}}
+    {{with .Report.Window}}<span class="chip" title="No automatic sync starts in this window">sync window {{.}}</span>{{end}}
+    {{end}}
+  </div>
+  {{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
+  {{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
+  {{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
+  {{with .Report.Env}}<p class="msg bad">No application here can be synced: {{.}}</p>{{end}}
+  {{if .Apps}}{{if $.Query.Tiles}}
+  <div class="tiles">{{range .Apps}}{{template "app-tile" .}}{{end}}</div>
+  {{else}}
+  <div class="table-scroll"><table class="list apps">
+    <thead><tr><th class="c-name">Application</th><th class="c-health">Health</th><th class="c-sync">Sync</th><th class="c-svc">Services</th><th>Deployed</th><th class="c-auto">Auto sync</th><th class="c-last">Last sync</th></tr></thead>
+    <tbody>{{range .Apps}}{{template "app-row" .}}{{end}}</tbody>
+  </table></div>
+  {{end}}{{else if not .Err}}<p class="msg muted">No applications on this host.</p>{{end}}
+</section>
+{{end}}{{end}}
+{{if .Empty}}<div class="card muted">No application matches these filters. <a href="{{.ClearHref}}" data-clear>Show all applications</a></div>{{end}}
+<div class="cards" id="cards" hx-swap-oob="true">
+  <div class="scard">
+    <h3>Applications</h3>
+    <div class="big">{{.Total}}</div>
+    <p class="muted small">{{many .Services "service"}} on {{many .HostCount "host"}}{{if lt .Shown .Total}}, {{.Shown}} shown{{end}}</p>
+    {{with .Down}}<p class="small bad-text">{{many . "host"}} not answering</p>{{end}}
+    <a class="btn small{{if .Query.Look}} on{{end}}" href="{{.LookHref}}" data-f="look">Needs a look <span class="badge {{if .Look}}bad{{else}}good{{end}}">{{.Look}}</span></a>
+  </div>
+  {{range .Legends}}{{$key := .Key}}
+  <div class="scard">
+    <h3>{{.Title}}</h3>
+    <svg class="bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true">{{range .Bar}}<rect class="k-{{tone .Name}}" x="{{printf "%.3f" .X}}" width="{{printf "%.3f" .W}}" height="8"><title>{{.N}} {{.Name}}</title></rect>{{end}}</svg>
+    <div class="legend">{{range .Values}}<a href="{{.Href}}" data-f="{{$key}}" data-v="{{.Name}}" class="{{if .On}}on{{end}}{{if not .N}} zero{{end}}"{{if .On}} aria-current="true"{{end}}><span class="sw k-{{tone .Name}}"></span>{{.Name}} <b>{{.N}}</b></a>{{end}}</div>
+  </div>
   {{end}}
 </div>
-{{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
-{{with .SourceIssue}}<p class="msg bad">{{.}}</p>{{end}}
-{{with .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.}}</p>{{end}}
-{{with .Report.Env}}<p class="msg bad">No application here can be synced: {{.}}</p>{{end}}
-{{if .Apps}}
-<div class="table-scroll"><table class="list apps">
-  <thead><tr><th class="c-name">Application</th><th class="c-sync">Sync</th><th class="c-health">Health</th><th class="c-count">Services</th><th>Notes</th></tr></thead>
-  <tbody>
-  {{range .Apps}}
-  <tr>
-    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg .Name}}">{{.Name}}</a>{{template "tags" .Stack}}</div></td>
-    <td>{{template "badge" .Sync}}</td>
-    <td>{{if .Health}}{{template "badge" .Health}}{{end}}</td>
-    <td class="muted">{{if .Services}}{{len .Services}}{{end}}</td>
-    <td class="notes">{{range .Notes}}<div>{{.}}</div>{{end}}{{if .More}}<div>and {{.More}} more</div>{{end}}</td>
-  </tr>
-  {{$app := .Name}}{{if $.Expand}}{{range .Services}}
-  <tr class="sub">
-    <td><div class="name"><a href="/apps/{{seg $.Name}}/{{seg $app}}/services/{{seg .Name}}">{{.Name}}</a></div></td>
-    <td>{{template "badge" .Sync}}</td>
-    <td>{{template "badge" .Health}}</td>
-    <td></td>
-    <td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td>
-  </tr>
-  {{end}}{{end}}
+<span id="git-tip" hx-swap-oob="true">{{with .Tip}}<span class="chip" title="{{with .Commit}}{{.Author}}: {{first .Subject}}{{else}}{{.ID}}{{end}}">Git {{.Branch}} <code>{{short .ID}}</code>{{with .Commit}}&nbsp;{{ago .Time}}{{end}}</span>{{end}}</span>
+<nav class="side-hosts" id="side-hosts" aria-label="Hosts" hx-swap-oob="true">
+  <h3>Hosts</h3>
+  {{range .Side}}<a href="/?host={{.Name}}"{{if eq .Name $.Query.Host}} aria-current="true"{{end}}><span class="hn">{{.Name}}</span>{{if .Err}}<span class="count" title="The agent does not answer">!</span>{{else if .Look}}<span class="count" title="{{many .Look "application"}} need a look">{{.Look}}</span>{{end}}</a>
   {{end}}
-  </tbody>
-</table></div>
-{{end}}
+</nav>
 {{- end}}
 
-{{define "tags" -}}
-{{if .Manual}} <span class="tag" title="Synced by hand only">by hand</span>
-{{- else if .Paused}} <span class="tag warn" title="Automatic sync paused by {{.Paused.User}}">paused</span>
-{{- else if .Auto}} <span class="tag" title="Synced on its own after each fetch">auto</span>{{end}}
+{{define "app-row" -}}
+<tr>
+  <td><div class="name"><a href="/apps/{{seg .Host}}/{{seg .Name}}">{{.Name}}</a></div>{{if .Notes}}<div class="notes small">{{range .Notes}}<div>{{.}}</div>{{end}}{{if .More}}<div>and {{.More}} more</div>{{end}}</div>{{end}}</td>
+  <td>{{template "st-health" .HealthKey}}</td>
+  <td>{{if .Syncing}}{{template "st-sync" "Syncing"}}{{else}}{{template "st-sync" .Sync}}{{end}}</td>
+  <td>{{template "svc-count" .}}</td>
+  <td>{{template "deployed" .}}</td>
+  <td class="c-auto">{{template "auto" .}}</td>
+  <td class="c-last">{{with .Last}}<span title="{{local .Started}}">{{ago .Started}}</span><div class="muted small">{{.Result}}{{if .Auto}}, on its own{{else if .User}} by {{.User}}{{end}}</div>{{else}}<span class="muted">never</span>{{end}}</td>
+</tr>
+{{- end}}
+
+{{define "app-tile" -}}
+<article class="tile t-{{tone .HealthKey}}">
+  <h4><a href="/apps/{{seg .Host}}/{{seg .Name}}">{{.Name}}</a></h4>
+  <dl>
+    <dt>Status</dt><dd>{{template "st-health" .HealthKey}} {{if .Syncing}}{{template "st-sync" "Syncing"}}{{else}}{{template "st-sync" .Sync}}{{end}}</dd>
+    <dt>Host</dt><dd>{{.Host}}</dd>
+    <dt>Target</dt><dd>{{if .Tip}}{{.Branch}} <code>{{short .Tip}}</code>{{else}}<span class="muted">the checkout</span>{{end}}</dd>
+    <dt>Deployed</dt><dd>{{template "deployed" .}}</dd>
+    <dt>Services</dt><dd>{{template "svc-count" .}}</dd>
+    <dt>Auto sync</dt><dd>{{template "auto" .}}</dd>
+    <dt>Last sync</dt><dd>{{with .Last}}<span title="{{local .Started}}">{{ago .Started}}</span>, {{.Result}}{{if .Auto}}, on its own{{else if .User}} by {{.User}}{{end}}{{else}}<span class="muted">never</span>{{end}}</dd>
+  </dl>
+  {{with .Notes}}<p class="notes small">{{index . 0}}</p>{{end}}
+  {{if .CanSync}}<div class="row"><a class="btn small" href="/apps/{{seg .Host}}/{{seg .Name}}?node=sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>Sync</a></div>{{end}}
+</article>
+{{- end}}
+
+{{define "svc-count" -}}
+{{len .Services}}{{with .Orphans}} <span class="tag warn" title="Containers of services that Git does not have">+{{len .}} not in Git</span>{{end}}
+{{- end}}
+
+{{define "deployed" -}}
+{{with .Last}}{{with .To}}<code>{{short .}}</code>{{end}}{{end}}{{with .LastCommit}} <span class="muted small" title="{{.Subject}}">{{first .Subject}}</span>{{end}}{{if not .Last}}<span class="muted">never synced</span>{{end}}
+{{- end}}
+
+{{define "auto" -}}
+{{if eq .AutoKey "Paused"}}<span class="warn-text" title="Automatic sync paused by {{.Paused.User}} {{ago .Paused.At}}">Paused</span>
+{{- else if eq .AutoKey "On"}}<span title="Synced on its own after each fetch">On</span>
+{{- else}}Off{{if .Manual}} <span class="tag" title="Synced by hand only (.cd/mizusaki.json)">by hand</span>{{end}}{{end}}
 {{- if .Prune}} <span class="tag" title="A sync removes the containers of services gone from Git">prune</span>{{end}}
 {{- end}}
 

@@ -199,20 +199,20 @@ table.facts code { margin-right: 4px; }
 .card.container { margin-bottom: 14px; }
 .card.container table.list { box-shadow: none; margin-bottom: 8px; }
 td.notes { color: var(--muted); overflow-wrap: anywhere; }
-/* On the page of one host, the services of each application are rows under
-   it, joined to it by a guide line. */
-table.apps tr:has(+ tr.sub) td, table.apps tr.sub:has(+ tr.sub) td { border-bottom-color: transparent; }
-table.apps tr.sub td { padding-top: 4px; padding-bottom: 8px; font-size: 13px; }
-table.apps tr.sub .name { position: relative; padding-left: 24px; font-weight: 500; }
-table.apps tr.sub .name::before { content: ""; position: absolute; left: 8px; top: -6px; width: 10px; height: 14px; border-left: 1px solid var(--muted); border-bottom: 1px solid var(--muted); }
 /* On a wide screen the columns are set, so the tables of the hosts line up. */
 @media (min-width: 1000px) {
   table.apps, table.services { table-layout: fixed; }
-  table.apps .c-name, table.services .c-name { width: 22%; }
+  table.apps .c-name { width: 20%; }
+  table.services .c-name { width: 22%; }
   table.list .c-sync { width: 120px; }
   table.list .c-health { width: 130px; }
   table.list .c-count { width: 90px; }
+  table.apps .c-svc { width: 140px; }
+  table.apps .c-auto { width: 150px; }
+  table.apps .c-last { width: 170px; }
 }
+table.apps td { vertical-align: middle; }
+table.apps td .notes { margin-top: 2px; }
 table.commits .c-commit { width: 90px; }
 table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
 
@@ -308,7 +308,7 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
 .zoom button { border: 0; background: none; color: var(--text); font: inherit; font-weight: 700; min-width: 30px; height: 30px; cursor: pointer; }
 .zoom button:hover { background: var(--panel-2); }
 .zoom .pct { min-width: 56px; font-size: 13px; color: var(--muted); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
-.tree-pane { position: relative; height: min(calc(100vh - 470px), 560px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tree-pane { position: relative; height: min(calc(100vh - 430px), 640px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .tree-pane.dragging, .tree-pane.dragging .node { cursor: grabbing; }
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
 .edges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
@@ -360,6 +360,64 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
 .drawer-body { flex: 1; overflow: auto; padding: 16px 18px 48px; }
 .drawer-body .section-title:first-child, .drawer-body section > .section-title:first-child { margin-top: 0; }
 .notes-list { margin: 0; padding-left: 18px; color: var(--muted); }
+
+/* The application list (U3): a summary on top, the filters, then each host's
+   applications as a table or as tiles. The page's policy allows no style
+   attribute, so the bars are SVG and the colors come from classes. */
+.page-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 14px; }
+.page-head .title { margin: 0 auto 0 0; }
+.page-head #git-tip:empty { display: none; }
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.cards:empty { display: none; }
+@media (max-width: 1150px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+.scard { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 13px 16px; min-width: 0; }
+.scard h3 { margin: 0 0 6px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.scard .big { font-size: 28px; font-weight: 750; line-height: 1.1; }
+.scard p { margin: 2px 0 8px; }
+.bad-text { color: var(--error); font-weight: 650; }
+.btn.on { background: var(--accent-weak); color: var(--accent); border-color: transparent; }
+.btn .badge { padding: 0 7px; font-size: 12px; }
+svg.bar { display: block; width: 100%; height: 8px; margin: 8px 0 10px; border-radius: 999px; overflow: hidden; background: var(--panel-2); }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 4px; }
+.legend a { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid transparent; border-radius: 999px; color: var(--text); font-size: 13px; text-decoration: none; }
+.legend a:hover { background: var(--panel-2); }
+.legend a.on { border-color: var(--accent); background: var(--accent-weak); }
+.legend a.zero { color: var(--muted); }
+.legend b { font-weight: 700; }
+.sw { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+.k-good { fill: var(--done); background: var(--done); }
+.k-warn { fill: var(--warn); background: var(--warn); }
+.k-busy { fill: var(--accent); background: var(--accent); }
+.k-bad { fill: var(--error); background: var(--error); }
+.k-none { fill: var(--muted); background: var(--muted); }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 16px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.filters select, .filters input[type="search"] { font: inherit; font-size: 13.5px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+.filters .grow { flex: 1; min-width: 180px; }
+.filters .grow input { width: 100%; }
+.filters .seg label { position: relative; padding: 5px 12px; color: var(--muted); cursor: pointer; }
+.filters .seg label + label { border-left: 1px solid var(--line); }
+.filters .seg label:has(input:checked) { background: var(--accent-weak); color: var(--accent); }
+.filters .seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.filters .seg input { position: absolute; opacity: 0; pointer-events: none; }
+.side-hosts .count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--error-weak); color: var(--error); font-size: 12px; font-weight: 700; text-align: center; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; padding: 14px; }
+.tile { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 12px 19px; overflow: hidden; min-width: 0; }
+.tile::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: var(--muted); }
+.tile.t-good::before { background: var(--done); }
+.tile.t-warn::before { background: var(--warn); }
+.tile.t-busy::before { background: var(--accent); }
+.tile.t-bad::before { background: var(--error); }
+.tile h4 { margin: 0 0 8px; font-size: 15px; overflow-wrap: anywhere; }
+.tile h4 a { color: inherit; text-decoration: none; }
+.tile h4 a:hover { color: var(--accent); }
+.tile dl { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 3px 8px; margin: 0 0 10px; font-size: 13px; }
+.tile dt { color: var(--muted); }
+.tile dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile dd .st + .st { margin-left: 6px; }
+.tile p.notes { margin: 0 0 10px; }
+.tile .row { display: flex; gap: 8px; }
 
 /* The Sync panel, Sync status, and Live, Diff and Desired of a service (U2) */
 .btn.small { padding: 4px 10px; font-size: 13px; }
