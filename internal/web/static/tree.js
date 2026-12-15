@@ -108,6 +108,7 @@
         layout();
         if (x !== undefined) keep(root, x, y);
         animate(false);
+        apply();
       } else {
         draw();
       }
@@ -214,8 +215,20 @@
 
     // ---------- Pan and zoom ----------
 
+    // inside keeps the tree in the pane, so a drag or a zoom cannot lose it:
+    // a tree that fits stays whole within 24px of the edges, and a bigger one
+    // never lets an edge in past them, so the pane is never left empty.
+    function inside(t, a, len, view) {
+      if (len + 48 <= view) return clamp(t, 24 - a, view - 24 - a - len);
+      return clamp(t, view - 24 - a - len, 24 - a);
+    }
     // The world moves by (tx, ty) and scales by s; the dot grid follows.
     function apply() {
+      var W = pane.clientWidth, H = pane.clientHeight, b = root ? bbox() : null;
+      if (W && H && b && isFinite(b.x0)) {
+        tx = inside(tx, b.x0 * s, b.w * s, W);
+        ty = inside(ty, b.y0 * s, b.h * s, H);
+      }
       world.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + s + ")";
       pane.style.backgroundSize = 20 * s + "px " + 20 * s + "px";
       pane.style.backgroundPosition = tx + "px " + ty + "px";
@@ -311,6 +324,7 @@
       keep(n, x, y);
       nodes.forEach(paint);
       animate(false);
+      apply();
       hover(null);
     }
     function foldAll(fold) {
@@ -321,6 +335,7 @@
       keep(root, x, y);
       nodes.forEach(paint);
       animate(false);
+      apply();
     }
     // hover lights the branch of n: its ancestors and descendants stay, the
     // rest dims.
@@ -355,6 +370,7 @@
         keep(root, x, y);
         nodes.forEach(paint);
         animate(false);
+        apply();
       }
       Array.prototype.forEach.call(document.querySelectorAll("#svc-list tr[data-name]"), function (tr) {
         tr.hidden = !!query && tr.dataset.name.toLowerCase().indexOf(query) < 0;
@@ -593,6 +609,8 @@
     if (params.get("view") === "list") setView("list", false);
     if (params.get("node")) open(params.get("node"), false);
     apply();
+    // A pane that changes size keeps the tree inside it too.
+    if (window.ResizeObserver) new ResizeObserver(function () { if (root) apply(); }).observe(pane);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
