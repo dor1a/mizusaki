@@ -74,6 +74,9 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R46 | A sync records its steps as it goes: the host's lock, the fetch, the settings, the checkout, the fast-forward, the env keys, `docker compose up -d`, the services recreated for their mounted files, and the record. Each step has its state and its times, and the sync keeps what it did to each service: recreated, left as it was, removed by prune, or not chosen. The web UI shows them while the sync runs, as Argo CD's Sync status does. No step holds what a command printed (R30). A sync does not wait for health: Sync status shows the health as it is, as Argo CD does |
 | R47 | A dry run changes nothing. After a fetch it runs the checks a sync runs and answers what a sync would do: how many commits the checkout would move by and those that change the stack, the diff of the stack's files, the services whose block in the Compose file or whose mounted files change, those Git adds or no longer has, the containers Prune would remove, and why a sync would be refused, a lock another sync holds and an untracked file where Git adds one included. A mounted file at a path a variable picks is only counted (R27). It does not compute Compose's hash for the commit in Git, which needs the files in place (see What the hash depends on), so the services it names are what the files say. It is not kept in the history |
 | R48 | A service's panel has Live, Diff and Desired under its summary, as Argo CD's resource panel does. Desired is the service's block of its Compose file at the commit in Git, as written, its variables left as `${...}`, or the whole file when the block cannot be cut out. Live is not a manifest, since what Docker holds has values from env files (R27): it says whether the containers' config hash is the one the files give, their image and digest, when they started and which mounted files changed since. Diff is what Git changes in that block and in the files it mounts, against the checkout |
+| R49 | The home page lists the applications of every host, as Argo CD's application list does: a summary on top, a row of filters, then the applications by host, as a list or as tiles. The server asks every agent at once and draws the page from their answers, waiting at most 5 seconds for each. A host that does not answer in time shows as not answering, and the others show as usual. Each host's part says when its agent answered, its checkout's commit and how far it is behind Git, its version of Compose and how many of its applications show. The page reads again every 10 seconds while its tab is shown, not while it is hidden, and once more when it is shown again. Refresh apps reads it again now. It does not ask an agent to fetch, so a new commit shows after the agent's next fetch |
+| R50 | The summary counts the applications on the hosts the host filter leaves: how many there are, with their services and hosts, and how many need a look; then Sync status, Health status and Auto sync (on, off, paused), each as a bar with a legend. A click on a value of a legend filters by it. Each legend counts the applications that the other filters leave, as Argo CD does, so picking OutOfSync does not drop Synced to zero. An application needs a look when its sync is not Synced, its health is neither Healthy nor Completed or its last sync failed. A host that does not answer has no applications to count, so the summary says how many hosts do not answer. The sidebar shows how many need a look on each host, and which hosts do not answer |
+| R51 | The filters are the host, sync, health and auto sync, needs a look only, and a search in the names of applications and services that ignores case. Images are not searched: an agent does not send them with the status, since an image can be built from a value of an `.env` file (R27). They and the choice of list or tiles live in the page's address alone, so a reload or a link shows the same list. A row and a tile show the application's health, its sync (Syncing while one runs), its services with the containers of services Git does not have, the commit of its last sync with its title, its auto sync, and its last sync with the result and who asked. A tile's Sync opens the application's page with its Sync panel. When no application matches, the page says so and links to the list without filters |
 
 ### Proposed
 
@@ -91,6 +94,9 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | HTTP and TCP checks that mizusaki runs from a label | A service that needs one gets a Compose health check, which R5 already reads |
 | Stopping a sync from the web UI | Compose stopped part of the way leaves the stack half changed (R46) |
 | Argo CD's Apply Only, Replace, Retry and Sync Options | They are for Kubernetes, or Force and R37 already cover them (R45) |
+| Syncing several applications at once, as Argo CD's Sync Apps does | The automatic sync brings them (R36), and a sync by hand goes one application at a time from its Sync panel (R45) |
+| Favorites, a sort menu and pages in the application list | A few hosts have about twenty applications. The list goes by host, then by name (R49) |
+| Regular expressions, label filters and a view of pie charts in the application list | The summary on top and the filters of R51 are enough for a few hosts |
 
 ## What the hash depends on
 
@@ -243,6 +249,16 @@ U2 is done when:
 6. A service's panel shows Live, Diff and Desired. Desired keeps `${...}` as written, and Diff shows what Git changes in its block and its mounted files (R48).
 7. An agent of protocol 5 is refused with the message to run the same release of both.
 8. No panel, step or answer holds a value from an `.env` file.
+
+U3 is done when:
+
+1. In `make local`, the home page shows the summary, the filters and the applications of both hosts by host, as a list and as tiles. The summary counts the applications of the hosts picked, and each host's part says how many of its applications show (R49, R50).
+2. A click on a value of a legend, a filter or a search narrows the list, and the address keeps it: a reload, and the same address in another tab, show the same list. Each legend still counts its other values (R50, R51).
+3. With one agent stopped, the page shows within about 5 seconds, that host as not answering in the summary, the sidebar and its own part, and the other host as usual (R49, R50).
+4. The list reads again every 10 seconds, not while its tab is hidden, and once more when the tab is shown again.
+5. A tile's Sync opens the application's page with its Sync panel open.
+6. On an application's page, the resource tree fits whole at 100% when it opens, and its pane is at most 640px tall, as the mockup shows.
+7. The protocol stays 6, and no row, tile, count or search result holds a value from an `.env` file.
 
 ### M6. Release candidate
 
