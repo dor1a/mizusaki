@@ -277,7 +277,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Replace-Url", q.Href())
 	}
-	s.render(w, http.StatusOK, "list", v)
+	s.render(w, r, http.StatusOK, "list", v)
 }
 
 // ask asks every agent for its state at once.
@@ -296,7 +296,7 @@ func (s *Server) ask(ctx context.Context) []hostPart {
 			case ctx.Err() != nil:
 				p.Err = err.Error()
 			case errors.Is(c.Err(), context.DeadlineExceeded):
-				p.Err = "the agent did not answer within " + askLimit.String()
+				p.Err = uif("the agent did not answer within %s", askLimit)
 				s.cfg.Log.Warn("agent", "host", a.Name, "err", p.Err)
 			default:
 				p.Err = err.Error()
@@ -355,9 +355,9 @@ func buildList(parts []hostPart, q listQuery) listView {
 		keys       []string
 		cur        string
 	}{
-		{"Sync status", "sync", syncKeys, q.Sync},
-		{"Health status", "health", healthKeys, q.Health},
-		{"Auto sync", "auto", autoKeys, q.Auto},
+		{ui("Sync status"), "sync", syncKeys, q.Sync},
+		{ui("Health status"), "health", healthKeys, q.Health},
+		{ui("Auto sync"), "auto", autoKeys, q.Auto},
 	} {
 		lg := legend{Title: l.title, Key: l.key}
 		total := 0

@@ -19,7 +19,7 @@ type agentRow struct{ Name, URL string }
 // settings shows how mizusaki is set up, read only (R43). The settings change
 // with a commit in Git, and the rest in each process's env.
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
-	p := s.newPage(r, "settings", "Settings")
+	p := s.newPage(r, "settings", requestLang(r).T(ui("Settings")))
 	p.Shown = p.Hosts
 	v := &serverView{}
 	for _, a := range s.cfg.Agents {
@@ -29,7 +29,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 		v.PublicURL, v.Issuer, v.Group = s.cfg.Auth.Shown()
 	}
 	p.Server = v
-	s.render(w, http.StatusOK, "settings", p)
+	s.render(w, r, http.StatusOK, "settings", p)
 }
 
 // settingsView is one host's part of the settings page.
@@ -53,5 +53,5 @@ func (s *Server) hostSettings(w http.ResponseWriter, r *http.Request) {
 		v.Err = err.Error()
 	}
 	v.Settings = set
-	s.render(w, http.StatusOK, "host-settings", v)
+	s.render(w, r, http.StatusOK, "host-settings", v)
 }

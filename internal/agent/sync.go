@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dor1a/mizusaki/internal/compose"
+	"github.com/dor1a/mizusaki/internal/git"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/run"
@@ -256,6 +257,27 @@ func (p *progress) skip(names ...string) {
 	p.show()
 }
 
+// noteCommit notes on run the author, time and subject of its Target, from the
+// copy of Git or else the checkout (R52). It leaves what it noted before for
+// the same commit, and notes nothing for a commit neither has.
+func (a *Agent) noteCommit(ctx context.Context, run *history.Run) {
+	if run.Target == "" || run.Commit != nil && run.Commit.ID == run.Target {
+		return
+	}
+	run.Commit = nil
+	var found map[string]git.Commit
+	if a.source != nil {
+		found = a.source.Commits(ctx, []string{run.Target})
+	}
+	c, ok := found[run.Target]
+	if !ok {
+		c, ok = a.repo.Commits(ctx, []string{run.Target})[run.Target]
+	}
+	if ok {
+		run.Commit = &history.Commit{ID: run.Target, Author: c.Author, Time: c.Time, Subject: c.Subject}
+	}
+}
+
 func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncRequest, fetch func(context.Context) error, p *progress) (history.Result, error) {
 	c, err := a.repo.Checkout(ctx)
 	if err != nil {
@@ -275,6 +297,7 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncReq
 	}
 	if a.source == nil {
 		run.Target = c.Commit
+		a.noteCommit(ctx, run)
 		if err := asked(req, c.Commit); err != nil {
 			return "", err
 		}
@@ -300,9 +323,11 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncReq
 			// It counts against the commit asked for: the one in Git now
 			// was not tried, and syncs on its own as any new one does (R37).
 			run.Target = req.Commit
+			a.noteCommit(ctx, run)
 			return "", p.end(err)
 		}
 		run.Target = tip
+		a.noteCommit(ctx, run)
 		p.end(nil)
 		// check went by the settings fetched before; the commits just fetched
 		// can make the stack manual only (R32) or break them.

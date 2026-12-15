@@ -19,7 +19,15 @@
     history.replaceState(history.state, "", u);
   }
 
+  // words are the texts the scripts show, in the page's language (R54).
+  var words = {};
+  function readWords() {
+    var d = document.body.dataset;
+    words = { asking: d.asking || "Asking…", loading: d.loading || "Loading", close: d.close || "Close", fold: d.fold || "Fold", unfold: d.unfold || "Unfold" };
+  }
+
   function start() {
+    readWords();
     var box = $("#resources");
     if (!box) return;
     var pane = $("#tree-pane"), world = $("#tree-world"), edges = $("#tree-edges");
@@ -117,7 +125,7 @@
       if (n.fold) {
         var kids = n.children.length;
         n.fold.textContent = folded(n) ? "+" + kids : "−";
-        n.fold.title = folded(n) ? "Unfold" : "Fold";
+        n.fold.title = folded(n) ? words.unfold : words.fold;
         n.fold.setAttribute("aria-label", n.fold.title);
         n.fold.hidden = kids === 0;
         if (n.fold.parentNode !== n.el) n.el.appendChild(n.fold);
@@ -385,7 +393,7 @@
 
     // ---------- The panel of a node ----------
 
-    var current = "", tab = "Summary", subtab = "Live", timer = 0, period = 0, closing = 0, scroll = 0, seq = 0, wanted = "", asking = false;
+    var current = "", tab = "Summary", subtab = "Live", timer = 0, period = 0, closing = 0, scroll = 0, seq = 0, wanted = "", asking = false, rolls = [];
     // opened counts the times a panel was opened or closed, and posted the
     // forms the panel posted.
     var opened = 0, posted = 0;
@@ -420,9 +428,13 @@
     function waiting(key) {
       var n = nodes.get(key);
       content.innerHTML = '<div class="drawer-head"><div class="head-text"><div class="kindlabel"></div><h2></h2></div>' +
-        '<button type="button" class="icon-btn" data-act="close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>' +
+        '<button type="button" class="icon-btn" data-act="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>' +
         '<div class="drawer-body"><p class="muted">Asking…</p></div>';
-      $(".kindlabel", content).textContent = "Loading";
+      $(".kindlabel", content).textContent = words.loading;
+      $(".drawer-body p", content).textContent = words.asking;
+      var x = $('[data-act="close"]', content);
+      x.title = words.close;
+      x.setAttribute("aria-label", words.close);
       $("h2", content).textContent = n ? n.name : key;
     }
     // open slides the panel in from the right only when it was closed;
@@ -483,6 +495,25 @@
         b.checked = how === "all" || how === "out" && b.dataset.out === "1";
       });
     }
+    // copy puts the text of the element a button names on the clipboard, or
+    // selects it where the browser does not let a page write there.
+    function copy(btn) {
+      var src = document.getElementById(btn.dataset.copy);
+      if (!src) return;
+      var select = function () {
+        var range = document.createRange();
+        range.selectNodeContents(src);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      };
+      if (!navigator.clipboard || !window.isSecureContext) { select(); return; }
+      navigator.clipboard.writeText(src.textContent).then(function () {
+        var was = btn.textContent;
+        btn.textContent = btn.dataset.copied || was;
+        setTimeout(function () { btn.textContent = was; }, 1500);
+      }, select);
+    }
     content.addEventListener("click", function (e) {
       var t = e.target.closest("[data-tab]");
       if (t) { scroll = 0; showTab(t.dataset.tab); return; }
@@ -490,6 +521,8 @@
       if (sub) { showSub(sub.dataset.subtab); return; }
       var pk = e.target.closest("[data-pick]");
       if (pk) { e.preventDefault(); pickServices(pk.dataset.pick); return; }
+      var cp = e.target.closest("[data-copy]");
+      if (cp) { e.preventDefault(); copy(cp); return; }
       var link = e.target.closest("[data-node]");
       if (link) { e.preventDefault(); open(link.dataset.node); return; }
       if (e.target.closest('[data-act="close"]')) close();
@@ -527,11 +560,14 @@
         asking = false;
         var body = $(".drawer-body", content);
         scroll = body ? body.scrollTop : 0;
+        // A rollback command someone opened stays open as History refreshes.
+        rolls = Array.prototype.map.call(content.querySelectorAll("details.hist-roll[open]"), function (d) { return d.dataset.run; });
       } else {
         // An answer to a form of a panel no longer open is dropped too.
         var form = e.detail.xhr && e.detail.xhr.mizusakiForm;
         if (!form || form.node !== current || form.opened !== opened || form.posted !== posted) { e.detail.shouldSwap = false; return; }
         scroll = 0;
+        rolls = [];
       }
     });
     // A request that failed lets the next refresh ask again.
@@ -542,6 +578,9 @@
       if (e.detail.target !== content) return;
       showTab(tab);
       showSub(subtab);
+      Array.prototype.forEach.call(content.querySelectorAll("details.hist-roll"), function (d) {
+        if (rolls.indexOf(d.dataset.run) >= 0) d.open = true;
+      });
       var body = $(".drawer-body", content);
       if (body) body.scrollTop = scroll;
       var poll = $("[data-poll]", content);

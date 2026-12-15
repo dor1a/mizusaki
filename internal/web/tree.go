@@ -44,18 +44,18 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 	}
 	switch {
 	case st.Manual:
-		root.Tags = append(root.Tags, nodeTag{Text: "by hand"})
+		root.Tags = append(root.Tags, nodeTag{Text: ui("by hand")})
 	case st.Paused != nil:
-		root.Tags = append(root.Tags, nodeTag{Text: "paused", Class: "warn"})
+		root.Tags = append(root.Tags, nodeTag{Text: ui("paused"), Class: "warn"})
 	case st.Auto:
-		root.Tags = append(root.Tags, nodeTag{Text: "auto"})
+		root.Tags = append(root.Tags, nodeTag{Text: ui("auto")})
 	}
 	nodes := []treeNode{root}
 	for _, sv := range st.Services {
 		key := "svc/" + sv.Name
 		n := treeNode{Key: key, Parent: "app", Kind: "svc", Name: sv.Name, Health: sv.Health, Sync: string(sv.Sync), Title: strings.Join(sv.Why, "; ")}
 		if sv.Mounts {
-			n.Tags = append(n.Tags, nodeTag{Text: "files changed", Class: "warn"})
+			n.Tags = append(n.Tags, nodeTag{Text: ui("files changed"), Class: "warn"})
 		}
 		nodes = append(nodes, n)
 		for _, c := range sv.Containers {
@@ -66,7 +66,7 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 			if m.Type != "bind" || m.Tracked <= 0 {
 				continue
 			}
-			f := treeNode{Key: "file/" + sv.Name + "/" + m.Target, Parent: key, Kind: "file", Name: strings.TrimPrefix(m.Source, "./"), Title: m.Source + " on " + m.Target}
+			f := treeNode{Key: "file/" + sv.Name + "/" + m.Target, Parent: key, Kind: "file", Name: strings.TrimPrefix(m.Source, "./"), Title: m.Source + " → " + m.Target}
 			if m.Dir {
 				f.Kind = "dir"
 				f.Tags = append(f.Tags, nodeTag{Text: many(m.Tracked, "file")})
@@ -74,9 +74,9 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 			switch {
 			case m.Changed > 0:
 				f.Sync = string(status.OutOfSync)
-				f.Tags = append(f.Tags, nodeTag{Text: "changed", Class: "warn"})
+				f.Tags = append(f.Tags, nodeTag{Text: ui("changed"), Class: "warn"})
 				if m.Dir {
-					f.Tags[len(f.Tags)-1].Text = fmt.Sprintf("%d changed", m.Changed)
+					f.Tags[len(f.Tags)-1].Text = uif("%d changed", m.Changed)
 				}
 			case m.Changed == 0:
 				f.Sync = string(status.Synced)
@@ -87,7 +87,7 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 	for _, o := range st.Orphans {
 		c := o.Container
 		n := treeNode{Key: "orphan/" + o.ID, Parent: "app", Kind: "ctr", Orphan: true, Name: ctrName(o.Service, c.Number, o.ID), Health: c.Health,
-			Tags: []nodeTag{{Text: "not in Git", Class: "warn"}}, Title: "A container of " + o.Service + ", a service the files no longer have"}
+			Tags: []nodeTag{{Text: ui("not in Git"), Class: "warn"}}, Title: uif("A container of %s, a service the files no longer have", o.Service)}
 		n.Tags = append(n.Tags, s.ctrTags(c)...)
 		nodes = append(nodes, n)
 	}
@@ -109,7 +109,7 @@ func (s *Server) ctrTags(c status.Container) []nodeTag {
 	case c.State == "" || c.State == "running":
 	case c.Health == status.Completed:
 		// It was meant to end, and did.
-		tags = append(tags, nodeTag{Text: "completed"})
+		tags = append(tags, nodeTag{Text: ui("completed")})
 	default:
 		tags = append(tags, nodeTag{Text: c.State, Class: "bad"})
 	}
@@ -181,6 +181,10 @@ type nodeView struct {
 	Duration string
 	Steps    []opStep
 	Results  []opResult
+	// History is the syncs History lists, the newest first (R52), and
+	// Picked the one Sync status shows when the key names it.
+	History []historyEntry
+	Picked  string
 	// SvcStatus is a service's status, and Git, GitDiff and GitErr what Git
 	// has for it (R48).
 	SvcStatus *status.Service
@@ -210,9 +214,9 @@ type nodeEvent struct {
 // Tabs are the panel's tabs, Summary first.
 func (v nodeView) Tabs() []string {
 	if v.Kind == "svc" || v.Kind == "ctr" || v.Kind == "orphan" && v.Container != nil {
-		return []string{"Summary", "Events"}
+		return []string{ui("Summary"), ui("Events")}
 	}
-	return []string{"Summary"}
+	return []string{ui("Summary")}
 }
 
 // appNode is the panel of one node of an application's tree, by its key.
@@ -244,7 +248,7 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 		}
 		j := slices.IndexFunc(v.Stack.Orphans, func(o status.Orphan) bool { return o.ID == rest })
 		if j < 0 {
-			v.Err = "That container is gone."
+			v.Err = ui("That container is gone.")
 			break
 		}
 		v.Orphan = &v.Stack.Orphans[j]
@@ -263,7 +267,7 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 		sv, err := a.Service(r.Context(), v.App, name)
 		switch {
 		case errors.Is(err, server.ErrNoStack):
-			v.Err = "There is no such application or service on this host."
+			v.Err = ui("There is no such application or service on this host.")
 		case err != nil:
 			v.Err = err.Error()
 		}
@@ -302,7 +306,7 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 		case "ctr":
 			i := slices.IndexFunc(sv.Containers, func(c protocol.Container) bool { return more != "" && strings.HasPrefix(c.ID, more) })
 			if i < 0 {
-				v.Err = "That container is gone. The tree shows the ones there are now."
+				v.Err = ui("That container is gone. The tree shows the ones there are now.")
 				break
 			}
 			v.Container = &sv.Containers[i]
@@ -313,15 +317,15 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 		case "file":
 			i := slices.IndexFunc(sv.Mounts, func(m protocol.Mount) bool { return m.Target == more })
 			if i < 0 {
-				v.Err = "That mount is gone."
+				v.Err = ui("That mount is gone.")
 				break
 			}
 			v.Mount = &sv.Mounts[i]
 			v.Name = strings.TrimPrefix(v.Mount.Source, "./")
 		}
-	case "sync", "op":
-		// The Sync panel (R45), for one service when the key names it, and
-		// Sync status (R46).
+	case "sync", "op", "history":
+		// The Sync panel (R45), for one service when the key names it, Sync
+		// status (R46), of one sync when the key names it, and History (R52).
 		report, err := a.Status(r.Context())
 		if err != nil {
 			v.Err = err.Error()
@@ -339,6 +343,35 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 			}
 			break
 		}
+		if kind == "history" || rest != "" {
+			// An agent that has no history for the stack answers as for no
+			// stack: it was never synced.
+			runs, err := a.History(r.Context(), v.App)
+			if err != nil && !errors.Is(err, server.ErrNoStack) {
+				v.Err = err.Error()
+				break
+			}
+			if kind == "history" {
+				v.History = historyEntries(runs, report.Checkout.Prefix+v.App, s.now())
+				break
+			}
+			// A run the agent no longer keeps, or one recorded before it
+			// kept steps, still opens: the panel says what it lacks.
+			// The one that runs now has its steps so far in the report.
+			if rs := report.Syncing; rs != nil && rs.ID == rest && rs.Stack == v.App {
+				v.Picked = rest
+				s.operation(&v, *rs)
+				break
+			}
+			i := slices.IndexFunc(runs, func(run history.Run) bool { return run.ID == rest })
+			if i < 0 {
+				v.Err = ui("The agent no longer keeps that sync: it keeps the last 20 of a stack.")
+				break
+			}
+			v.Picked = rest
+			s.operation(&v, runs[i])
+			break
+		}
 		if rs := report.Syncing; rs != nil && rs.Stack != v.App {
 			v.Busy = rs.Stack
 		}
@@ -349,7 +382,7 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 			s.operation(&v, *v.Stack.Last)
 		}
 	default:
-		v.Err = "Nothing in the tree goes by that name."
+		v.Err = ui("Nothing in the tree goes by that name.")
 	}
-	s.render(w, http.StatusOK, "node", v)
+	s.render(w, r, http.StatusOK, "node", v)
 }

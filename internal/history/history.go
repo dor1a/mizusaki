@@ -45,7 +45,10 @@ type Run struct {
 	// Target is the commit in Git the sync was for: the tip of the branch
 	// followed, or the checkout's commit when none is. An automatic sync is
 	// not started again for the commit one failed for (R37).
-	Target   string    `json:"target,omitempty"`
+	Target string `json:"target,omitempty"`
+	// Commit is Target as Git described it when the sync noted it (R52).
+	// Syncs from before protocol 7 have none.
+	Commit   *Commit   `json:"commit,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitzero"`
 	Result   Result    `json:"result"`
@@ -62,6 +65,14 @@ type Run struct {
 	Steps []Step `json:"steps,omitempty"`
 	// Done is what it did to each service, once it brought the stack up.
 	Done []Done `json:"done,omitempty"`
+}
+
+// Commit is who made a commit, when, and the first line of its message.
+type Commit struct {
+	ID      string    `json:"id"`
+	Author  string    `json:"author"`
+	Time    time.Time `json:"time"`
+	Subject string    `json:"subject"`
 }
 
 // Options are what a sync was asked with (R45).
@@ -136,6 +147,10 @@ func (r Run) Clone() Run {
 	r.Options.Services = slices.Clone(r.Options.Services)
 	r.Steps = slices.Clone(r.Steps)
 	r.Done = slices.Clone(r.Done)
+	if r.Commit != nil {
+		c := *r.Commit
+		r.Commit = &c
+	}
 	return r
 }
 

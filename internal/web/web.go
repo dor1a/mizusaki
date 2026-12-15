@@ -53,43 +53,60 @@ type Config struct {
 // Server renders the pages.
 type Server struct {
 	cfg Config
-	tpl *template.Template
-	now func() time.Time
+	// tpls are the templates parsed once per language (R54).
+	tpls map[lang]*template.Template
+	now  func() time.Time
 }
 
 // New parses the templates.
 func New(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, now: time.Now}
-	tpl, err := template.New("").Funcs(template.FuncMap{
-		"asset": func(name string) string { return "/static/" + name + "?v=" + url.QueryEscape(cfg.Version) },
-		"seg":   url.PathEscape,
-		"short": func(commit string) string { return commit[:min(7, len(commit))] },
-		"local": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") },
-		"ago":   s.ago,
-		"took":  took,
-		"class": class,
-		"many":  many,
-		"id":    shortID,
-		"span":  func(a, b time.Time) string { return b.Sub(a).Round(time.Millisecond).String() },
-		"state": stateClass,
-		"text":  discordText,
-		"age":   s.age,
-		"first": firstLine,
-		"tone":  tone,
-		"keys": func(name string) []string {
-			switch name {
-			case "sync":
-				return syncKeys
-			case "health":
-				return healthKeys
-			}
-			return autoKeys
-		},
-	}).ParseFS(templateFS, "templates/*.html")
-	if err != nil {
-		return nil, err
+	s := &Server{cfg: cfg, now: time.Now, tpls: map[lang]*template.Template{}}
+	for _, opt := range langs {
+		l := opt.Code
+		tpl, err := template.New("").Funcs(template.FuncMap{
+			"asset": func(name string) string { return "/static/" + name + "?v=" + url.QueryEscape(cfg.Version) },
+			"seg":   url.PathEscape,
+			"short": func(commit string) string { return commit[:min(7, len(commit))] },
+			"local": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") },
+			"ago":   func(t time.Time) string { return l.T(s.ago(t)) },
+			"took":  took,
+			"spell": spell,
+			"class": class,
+			"many":  func(n int, noun string) string { return l.T(many(n, noun)) },
+			"id":    shortID,
+			"span":  func(a, b time.Time) string { return b.Sub(a).Round(time.Millisecond).String() },
+			"state": stateClass,
+			"text":  discordText,
+			"age":   s.age,
+			"first": firstLine,
+			"tone":  tone,
+			"keys": func(name string) []string {
+				switch name {
+				case "sync":
+					return syncKeys
+				case "health":
+					return healthKeys
+				}
+				return autoKeys
+			},
+			"t":          l.T,
+			"tf":         l.F,
+			"lang":       func() string { return string(l) },
+			"langHeader": func() string { return langHeader },
+			"langs": func() []langOption {
+				list := make([]langOption, len(langs))
+				for i, o := range langs {
+					o.Current = o.Code == l
+					list[i] = o
+				}
+				return list
+			},
+		}).ParseFS(templateFS, "templates/*.html")
+		if err != nil {
+			return nil, err
+		}
+		s.tpls[l] = tpl
 	}
-	s.tpl = tpl
 	if cfg.Auth != nil {
 		cfg.Auth.OnErr = s.authError
 	}
@@ -118,11 +135,16 @@ func (s *Server) Handler() http.Handler {
 	// A POST from another site, which a signed-in browser would send with
 	// its cookie, is refused (R34).
 	guarded := http.NewCrossOriginProtection().Handler(app)
+	// The language can be picked before signing in, as on the page that says
+	// why signing in failed. It is a POST that only sets a cookie, refused
+	// from another site as well.
+	lang := http.NewCrossOriginProtection().Handler(http.HandlerFunc(s.setLang))
 
 	static, _ := fs.Sub(staticFS, "static")
 	mux := http.NewServeMux()
 	httpd.Health(mux)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("POST /lang", lang)
 	if a := s.cfg.Auth; a != nil {
 		mux.HandleFunc("GET /login", a.Login)
 		mux.HandleFunc("GET /oauth/callback", a.Callback)
@@ -165,6 +187,8 @@ type page struct {
 	Server *serverView
 	// List is what the home page's list is filtered by.
 	List listQuery
+	// Back is the page's address, where the language menu returns to.
+	Back string
 }
 
 func (s *Server) newPage(r *http.Request, name, title string) page {
@@ -188,18 +212,26 @@ func initial(name string) string {
 	return "?"
 }
 
-func (s *Server) render(w http.ResponseWriter, code int, name string, data any) {
+// render writes the template name with data, in the language of the page r
+// comes from (R54).
+func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name string, data any) {
 	if p, ok := data.(page); ok {
 		p.Version = s.cfg.Version
+		if r != nil {
+			p.Back = r.URL.RequestURI()
+		}
 		data = p
 	}
+	l := requestLang(r)
 	var b strings.Builder
-	if err := s.tpl.ExecuteTemplate(&b, name, data); err != nil {
+	if err := s.tpls[l].ExecuteTemplate(&b, name, data); err != nil {
 		s.cfg.Log.Error("render", "template", name, "err", err)
 		http.Error(w, "the page could not be rendered", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Language", string(l))
+	w.Header().Add("Vary", "Cookie, "+langHeader)
 	w.WriteHeader(code)
 	fmt.Fprint(w, b.String())
 }
@@ -211,9 +243,9 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) *server.Agent {
 			return a
 		}
 	}
-	p := s.newPage(r, "notice", "Not found")
-	p.Notice = notice{Title: "Not found", Text: "There is no host of that name.", Home: true}
-	s.render(w, http.StatusNotFound, "notice", p)
+	p := s.newPage(r, "notice", requestLang(r).T(ui("Not found")))
+	p.Notice = notice{Title: ui("Not found"), Text: ui("There is no host of that name."), Home: true}
+	s.render(w, r, http.StatusNotFound, "notice", p)
 	return nil
 }
 
@@ -222,14 +254,14 @@ func (s *Server) agent(w http.ResponseWriter, r *http.Request) *server.Agent {
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(r, "home", "")
 	if name := r.URL.Query().Get("host"); name != "" && !slices.Contains(p.Hosts, name) {
-		p = s.newPage(r, "notice", "Not found")
-		p.Notice = notice{Title: "Not found", Text: "There is no host of that name.", Home: true}
-		s.render(w, http.StatusNotFound, "notice", p)
+		p = s.newPage(r, "notice", requestLang(r).T(ui("Not found")))
+		p.Notice = notice{Title: ui("Not found"), Text: ui("There is no host of that name."), Home: true}
+		s.render(w, r, http.StatusNotFound, "notice", p)
 		return
 	}
 	p.List = readQuery(r.URL.Query(), p.Hosts)
 	p.Host, p.Title = p.List.Host, p.List.Host
-	s.render(w, http.StatusOK, "home", p)
+	s.render(w, r, http.StatusOK, "home", p)
 }
 
 // maxNotes is how many notes a row shows; the application's page has them all.
@@ -243,14 +275,14 @@ func notes(st status.Stack, services bool) []string {
 		list = append(list, st.Err)
 	}
 	if l := st.Last; l != nil && l.Result == history.Failed {
-		list = append(list, "the last sync failed: "+l.Err)
+		list = append(list, uif("the last sync failed: %s", l.Err))
 	} else if l != nil && l.Unsettled {
-		list = append(list, "the last sync left it not as Git has it")
+		list = append(list, ui("the last sync left it not as Git has it"))
 	}
 	if p := st.Pending; p != nil {
-		what := many(len(p.Files)+p.Elsewhere, "file") + " changed in Git, not on the host yet"
+		what := uif("%s changed in Git, not on the host yet", many(len(p.Files)+p.Elsewhere, "file"))
 		if st.New {
-			what = "new in Git, not on the host yet"
+			what = ui("new in Git, not on the host yet")
 		}
 		list = append(list, what)
 	}
@@ -264,7 +296,7 @@ func notes(st status.Stack, services bool) []string {
 		list = append(list, sv.Name+": "+strings.Join(sv.Why, "; "))
 	}
 	if n := len(st.Orphans); n > 0 {
-		list = append(list, many(n, "container")+" of a service that is not in the files")
+		list = append(list, uif("%s of a service that is not in the files", many(n, "container")))
 	}
 	return list
 }
@@ -275,9 +307,9 @@ func sourceIssue(src *protocol.Source) string {
 	case src == nil:
 		return ""
 	case src.Fetched.Err != "":
-		return "The last fetch from Git failed: " + src.Fetched.Err
+		return uif("The last fetch from Git failed: %s", src.Fetched.Err)
 	case src.Err != "":
-		return "Git: " + src.Err
+		return uif("Git: %s", src.Err)
 	}
 	return ""
 }
@@ -288,9 +320,9 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("app")
-	p := s.newPage(r, "app", name+" on "+a.Name)
+	p := s.newPage(r, "app", name+" · "+a.Name)
 	p.Host, p.App = a.Name, name
-	s.render(w, http.StatusOK, "app", p)
+	s.render(w, r, http.StatusOK, "app", p)
 }
 
 // appView is the part of an application's page that loads again and again:
@@ -332,7 +364,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		v.Err, v.Gone = err.Error(), errors.Is(err, server.ErrNoStack)
-		s.render(w, http.StatusOK, "app-status", v)
+		s.render(w, r, http.StatusOK, "app-status", v)
 		return
 	}
 	tip := report.Checkout.Commit
@@ -355,7 +387,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v.Nodes = s.tree(v, mounts)
-	s.render(w, http.StatusOK, "app-status", v)
+	s.render(w, r, http.StatusOK, "app-status", v)
 }
 
 // shortID is a container's or an image's ID as docker ps shows it.
@@ -372,9 +404,9 @@ func (s *Server) service(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app, svc := r.PathValue("app"), r.PathValue("service")
-	p := s.newPage(r, "service", svc+" of "+app+" on "+a.Name)
+	p := s.newPage(r, "service", svc+" · "+app+" · "+a.Name)
 	p.Host, p.App, p.Service = a.Name, app, svc
-	s.render(w, http.StatusOK, "service", p)
+	s.render(w, r, http.StatusOK, "service", p)
 }
 
 // serviceView is the part of a service's page that loads again and again.
@@ -393,13 +425,13 @@ func (s *Server) serviceDetail(w http.ResponseWriter, r *http.Request) {
 	sv, err := a.Service(r.Context(), v.App, r.PathValue("service"))
 	switch {
 	case errors.Is(err, server.ErrNoStack):
-		v.Err = "There is no such application or service on this host."
+		v.Err = ui("There is no such application or service on this host.")
 	case err != nil:
 		v.Err = err.Error()
 	default:
 		v.Service = sv
 	}
-	s.render(w, http.StatusOK, "service-detail", v)
+	s.render(w, r, http.StatusOK, "service-detail", v)
 }
 
 // diffView is what Git has for an application and the host does not.
@@ -440,7 +472,7 @@ func (s *Server) appDiff(w http.ResponseWriter, r *http.Request) {
 	default:
 		v.Key, v.Files, v.Cut, v.Elsewhere, v.EnvFiles = diffKey(d), parseDiff(d.Text), d.Cut, d.Elsewhere, d.EnvFiles
 	}
-	s.render(w, http.StatusOK, "app-diff", v)
+	s.render(w, r, http.StatusOK, "app-diff", v)
 }
 
 // historyView is the syncs of an application.
@@ -460,7 +492,7 @@ func (s *Server) appHistory(w http.ResponseWriter, r *http.Request) {
 		v.Err = err.Error()
 	}
 	v.Runs = runs
-	s.render(w, http.StatusOK, "app-history", v)
+	s.render(w, r, http.StatusOK, "app-history", v)
 }
 
 // pauseView is the answer to a pause or to starting again.
@@ -488,7 +520,7 @@ func (s *Server) appPause(w http.ResponseWriter, r *http.Request) {
 		s.cfg.Log.Info("automatic sync", "host", a.Name, "app", v.App, "paused", v.Paused, "user", user)
 	}
 	w.Header().Set("HX-Trigger", "synced")
-	s.render(w, http.StatusOK, "app-pause", v)
+	s.render(w, r, http.StatusOK, "app-pause", v)
 }
 
 // notice is a page with one message.
@@ -497,20 +529,20 @@ type notice struct {
 	SignIn, Home bool
 }
 
-func (s *Server) signedOut(w http.ResponseWriter, _ *http.Request) {
-	s.render(w, http.StatusOK, "notice", page{Page: "notice", Title: "Signed out",
-		Notice: notice{Title: "Signed out", Text: "You are signed out of mizusaki.", SignIn: true}})
+func (s *Server) signedOut(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, "notice", page{Page: "notice", Title: requestLang(r).T(ui("Signed out")),
+		Notice: notice{Title: ui("Signed out"), Text: ui("You are signed out of mizusaki."), SignIn: true}})
 }
 
-func (s *Server) authError(w http.ResponseWriter, _ *http.Request, code int, why auth.Failure) {
-	n := notice{Title: "Sign-in failed", Text: "The sign-in did not go through. Try again.", SignIn: true}
+func (s *Server) authError(w http.ResponseWriter, r *http.Request, code int, why auth.Failure) {
+	n := notice{Title: ui("Sign-in failed"), Text: ui("The sign-in did not go through. Try again."), SignIn: true}
 	switch why {
 	case auth.ProviderDown:
-		n.Text = "The sign-in provider did not answer. Try again in a moment."
+		n.Text = ui("The sign-in provider did not answer. Try again in a moment.")
 	case auth.NotInGroup:
-		n = notice{Title: "No access", Text: "You signed in, but you are not in the group that may use mizusaki (" + s.cfg.Auth.Group() + ")."}
+		n = notice{Title: ui("No access"), Text: uif("You signed in, but you are not in the group that may use mizusaki (%s).", s.cfg.Auth.Group())}
 	}
-	s.render(w, code, "notice", page{Page: "notice", Title: n.Title, Notice: n})
+	s.render(w, r, code, "notice", page{Page: "notice", Title: requestLang(r).T(n.Title), Notice: n})
 }
 
 // class is the color of a sync status or a health.
@@ -540,15 +572,15 @@ func (s *Server) ago(t time.Time) string {
 	d := s.now().Sub(t)
 	switch {
 	case t.IsZero():
-		return "never"
+		return ui("never")
 	case d < time.Minute:
-		return "just now"
+		return ui("just now")
 	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d/time.Minute))
+		return uif("%dm ago", int(d/time.Minute))
 	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d/time.Hour))
+		return uif("%dh ago", int(d/time.Hour))
 	}
-	return fmt.Sprintf("%dd ago", int(d/(24*time.Hour)))
+	return uif("%dd ago", int(d/(24*time.Hour)))
 }
 
 // took is how long a sync ran, or "" while it runs.

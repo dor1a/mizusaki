@@ -396,6 +396,11 @@ func (s *API) startWith(stack string, req protocol.SyncRequest, auto bool) (hist
 	if req.Prune != nil {
 		run.Options.Prune = *req.Prune
 	}
+	// The report describes the commit it names; the sync notes it again if
+	// a fetch moves its target.
+	if c, ok := r.Commits[run.Target]; ok {
+		run.Commit = &history.Commit{ID: run.Target, Author: c.Author, Time: c.Time, Subject: c.Subject}
+	}
 	if err := s.agent.history.Put(run); err != nil {
 		s.log.Error("history", "err", err)
 		return history.Run{}, nil, &refusal{http.StatusInternalServerError, "the history of syncs cannot be written", false}

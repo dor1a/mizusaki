@@ -25,13 +25,23 @@
 
   apply(stored());
 
+  // The language menu goes back to the address of now: the page's scripts
+  // change it as panels open, after the server wrote the form.
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form.classList || !form.classList.contains("lang-menu")) return;
+    var back = form.querySelector('input[name="back"]');
+    if (back) back.value = location.pathname + location.search;
+  }, true);
+
   document.addEventListener("DOMContentLoaded", function () {
     var button = document.getElementById("mode-toggle");
     if (!button) return;
     function refresh() {
       var dark = current() === "dark";
       button.setAttribute("data-icon", dark ? "sun" : "moon");
-      var label = dark ? "Switch to light mode" : "Switch to dark mode";
+      var d = document.body ? document.body.dataset : {};
+      var label = dark ? d.light || "Switch to light mode" : d.dark || "Switch to dark mode";
       button.setAttribute("aria-label", label);
       button.setAttribute("title", label);
     }

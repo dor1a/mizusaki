@@ -141,23 +141,23 @@ type opResult struct {
 
 // stepLabels are the names the page gives the steps of a sync.
 var stepLabels = map[string]string{
-	history.StepLock:        "Take the host's lock",
-	history.StepFetch:       "Fetch from Git",
-	history.StepSettings:    "Read .cd/mizusaki.json",
-	history.StepCheckout:    "Check the checkout",
-	history.StepFastForward: "Fast-forward the checkout",
-	history.StepEnv:         "Check the env keys and the files",
+	history.StepLock:        ui("Take the host's lock"),
+	history.StepFetch:       ui("Fetch from Git"),
+	history.StepSettings:    ui("Read .cd/mizusaki.json"),
+	history.StepCheckout:    ui("Check the checkout"),
+	history.StepFastForward: ui("Fast-forward the checkout"),
+	history.StepEnv:         ui("Check the env keys and the files"),
 	history.StepUp:          "docker compose up -d",
-	history.StepMounts:      "Recreate the services whose mounted files changed",
-	history.StepRecord:      "Note what runs",
-	history.StepStopped:     "Stopped before the next step",
+	history.StepMounts:      ui("Recreate the services whose mounted files changed"),
+	history.StepRecord:      ui("Note what runs"),
+	history.StepStopped:     ui("Stopped before the next step"),
 }
 
 var actionLabels = map[history.Action]string{
-	history.Recreated: "recreated",
-	history.Left:      "left as it was",
-	history.Removed:   "removed by prune",
-	history.NotChosen: "not chosen",
+	history.Recreated: ui("recreated"),
+	history.Left:      ui("left as it was"),
+	history.Removed:   ui("removed by prune"),
+	history.NotChosen: ui("not chosen"),
 }
 
 // operation fills in Sync status from the run r, now.
@@ -245,12 +245,12 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 		v.Err = server.ErrNoStack.Error()
 	}
 	if v.Err != "" {
-		s.render(w, http.StatusOK, "node", v)
+		s.render(w, r, http.StatusOK, "node", v)
 		return
 	}
 	if len(f.Services) == 0 && (len(f.Shown) > 0 || len(v.Stack.Services) > 0) {
-		v.Form.Msg = "Choose at least one service."
-		s.render(w, http.StatusOK, "node", v)
+		v.Form.Msg = ui("Choose at least one service.")
+		s.render(w, r, http.StatusOK, "node", v)
 		return
 	}
 	req := f.request(user)
@@ -259,14 +259,14 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 	if f.DryRun {
 		plan, err := a.Plan(ctx, app, req)
 		if err != nil {
-			v.Form.Msg = "The dry run did not run: " + err.Error()
-			s.render(w, http.StatusOK, "node", v)
+			v.Form.Msg = uif("The dry run did not run: %s", err)
+			s.render(w, r, http.StatusOK, "node", v)
 			return
 		}
 		// Synchronize from the dry run is a sync of what it showed.
 		v.Kind, v.Plan, v.PlanDiff = "plan", &plan, parseDiff(plan.Diff.Text)
 		v.Form.Commit = plan.To
-		s.render(w, http.StatusOK, "node", v)
+		s.render(w, r, http.StatusOK, "node", v)
 		return
 	}
 	if f.Prune || f.Force {
@@ -276,8 +276,8 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 		var plan protocol.Plan
 		if f.Prune {
 			if plan, err = a.Plan(ctx, app, req); err != nil {
-				v.Form.Msg = "What prune removes could not be worked out: " + err.Error()
-				s.render(w, http.StatusOK, "node", v)
+				v.Form.Msg = uif("What prune removes could not be worked out: %s", err)
+				s.render(w, r, http.StatusOK, "node", v)
 				return
 			}
 			// What is confirmed is what Git has now, and it says so when the
@@ -294,9 +294,9 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 		if !pruneOK || !forceOK {
 			v.Kind, v.Plan = "confirm", &plan
 			if f.Confirm != "" && f.Confirm != "prune" {
-				v.Form.Msg = "Type prune to remove them."
+				v.Form.Msg = ui("Type prune to remove them.")
 			}
-			s.render(w, http.StatusOK, "node", v)
+			s.render(w, r, http.StatusOK, "node", v)
 			return
 		}
 		if f.Prune {
@@ -312,11 +312,11 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := a.Sync(ctx, app, req)
 	if err != nil {
-		v.Form.Msg = "The sync did not start: " + err.Error()
+		v.Form.Msg = uif("The sync did not start: %s", err)
 		if errors.Is(err, context.DeadlineExceeded) {
-			v.Form.Msg = "The agent did not answer in time; Sync status says whether the sync started."
+			v.Form.Msg = ui("The agent did not answer in time; Sync status says whether the sync started.")
 		}
-		s.render(w, http.StatusOK, "node", v)
+		s.render(w, r, http.StatusOK, "node", v)
 		return
 	}
 	s.cfg.Log.Info("sync asked", "host", a.Name, "app", run.Stack, "user", user,
@@ -327,5 +327,5 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("HX-Trigger-After-Swap", `{"mizusaki-open": "op"}`)
 	v.Kind, v.Key = "op", "op"
 	s.operation(&v, run)
-	s.render(w, http.StatusOK, "node", v)
+	s.render(w, r, http.StatusOK, "node", v)
 }

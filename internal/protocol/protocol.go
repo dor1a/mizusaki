@@ -14,7 +14,7 @@ import (
 // Version goes up when a message changes so that the other side would
 // misread it. Each side sends its own in VersionHeader and refuses another.
 const (
-	Version       = "6"
+	Version       = "7"
 	VersionHeader = "Mizusaki-Protocol"
 )
 

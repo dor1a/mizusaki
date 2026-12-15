@@ -172,7 +172,8 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 		case "GET /api/v1/stacks/50-apps/history":
 			json.NewEncoder(w).Encode([]history.Run{
 				{ID: "r2", Stack: "50-apps", User: "Ann", From: "aaaaaaaaaa", To: "bbbbbbbbbb", Started: now.Add(-time.Hour), Finished: now.Add(-59 * time.Minute), Result: history.Failed, Err: "`docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1"},
-				{ID: "r1", Stack: "50-apps", User: "Bob", From: "9999999999", To: "aaaaaaaaaa", Started: now.Add(-2 * time.Hour), Finished: now.Add(-2*time.Hour + 42*time.Second), Result: history.Succeeded, Recreated: []string{"a", "c"}},
+				{ID: "r1", Stack: "50-apps", User: "Bob", From: "9999999999", To: "aaaaaaaaaa", Target: "aaaaaaaaaa", Started: now.Add(-2 * time.Hour), Finished: now.Add(-2*time.Hour + 42*time.Second), Result: history.Succeeded, Recreated: []string{"a", "c"},
+					Commit: &history.Commit{ID: "aaaaaaaaaa", Author: "Ann <ann>", Time: now.Add(-3 * time.Hour), Subject: "feat: <b>x</b>"}},
 			})
 		default:
 			w.WriteHeader(404)
@@ -214,7 +215,7 @@ func TestPages(t *testing.T) {
 		{"/", 200, []string{`hx-get="/list" hx-include="#filters"`, `id="filters"`, `<option value="">All</option><option>up</option><option>down</option>`, `value="list" checked`,
 			`href="/?host=up"><span`, `href="/" aria-current="page"`, "/static/home.js?v=v1", `id="cards"`, `id="side-hosts"`}, []string{"selected", "Asking…</span>"}},
 		{"/?host=up&sync=OutOfSync&health=Degraded&auto=On&look=1&q=a%20b&view=tiles", 200, []string{`<option selected>up</option>`, `<option selected>OutOfSync</option>`,
-			`<option selected>Degraded</option>`, `<option selected>On</option>`, `name="look" value="1" checked`, `value="a b"`, `value="tiles" checked`,
+			`<option selected>Degraded</option>`, `<option value="On" selected>On</option>`, `name="look" value="1" checked`, `value="a b"`, `value="tiles" checked`,
 			`href="/?host=up" aria-current="true"`, "<title>up · mizusaki", `href="/?auto=On&amp;health=Degraded&amp;host=up&amp;look=1&amp;q=a&#43;b&amp;sync=OutOfSync&amp;view=tiles"`},
 			[]string{`href="/" aria-current`, `value="list" checked`}},
 		{"/?sync=nope&view=nope", 200, []string{`value="list" checked`}, []string{"selected"}},
@@ -225,7 +226,7 @@ func TestPages(t *testing.T) {
 			"<h2>down</h2>", "not answering", "the agent cannot be reached",
 			// The rows.
 			`<a href="/apps/up/50-apps">50-apps</a>`, "the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",
-			"new in Git, not on the host yet", "no value for HOST", `+1 not in Git`, "<code>bbbbbbb</code> <span class=\"muted small\" title=\"fix: &lt;i&gt;y&lt;/i&gt;\">fix: &lt;i&gt;y&lt;/i&gt;</span>",
+			"new in Git, not on the host yet", "no value for HOST", `&#43;1 not in Git`, "<code>bbbbbbb</code> <span class=\"muted small\" title=\"fix: &lt;i&gt;y&lt;/i&gt;\">fix: &lt;i&gt;y&lt;/i&gt;</span>",
 			"1h ago", "Failed by Ann", ">prune<", ">by hand<", "Automatic sync paused by Ann 1h ago", ">Paused<", "never synced",
 			// The summary, the tip of Git and the sidebar, out of band.
 			`id="cards" hx-swap-oob="true"`, `<div class="big">4</div>`, "5 services on 1 host", "1 host not answering", `Needs a look <span class="badge bad">3</span>`,
@@ -510,6 +511,79 @@ func TestSync(t *testing.T) {
 	}
 	if hist := body(get(h, "/apps/up/10-edge/history")); !strings.Contains(hist, "No syncs yet.") {
 		t.Errorf("no history: %s", hist)
+	}
+}
+
+// History lists the syncs the agent keeps, with the commit each deployed and
+// the command that rolls the stack back, and opens one in Sync status (R52,
+// R53).
+func TestHistoryPanel(t *testing.T) {
+	h := pages(t, nil)
+	body := func(w *httptest.ResponseRecorder) string { return w.Body.String() }
+	if st := body(get(h, "/apps/up/50-apps/status")); !strings.Contains(st, `data-node="history"`) {
+		t.Errorf("no History button: %s", st)
+	}
+	hist := body(get(h, "/apps/up/50-apps/node?key=history"))
+	for _, want := range []string{
+		"History and rollback", `data-node="op/r2"`, `data-node="op/r1"`, "Failed", "Succeeded",
+		"<code>aaaaaaa</code> → <code>bbbbbbb</code>", "<code>9999999</code> → <code>aaaaaaa</code>",
+		"Ann &lt;ann&gt;", "feat: &lt;b&gt;x&lt;/b&gt;", "No author and message were kept for this sync.",
+		// r1 deployed aaaaaaa until r2 moved the checkout, an hour later.
+		"Active for</span><span>1h 59m</span>",
+		"git restore --source=9999999999 --staged --worktree -- 50-apps\ngit commit -m &#39;Roll 50-apps back to 9999999&#39; -- 50-apps",
+		`data-copy="restore-r1"`, `data-poll="0"`,
+	} {
+		if !strings.Contains(hist, want) {
+			t.Errorf("History has no %q: %s", want, hist)
+		}
+	}
+	// A failed sync deploys nothing and offers no roll back.
+	if n := strings.Count(hist, "Roll back to"); n != 1 {
+		t.Errorf("%d roll backs, want 1: %s", n, hist)
+	}
+	op := body(get(h, "/apps/up/50-apps/node?key=op/r1"))
+	for _, want := range []string{"Sync status", `data-node="history"`, "Bob", "<code>9999999</code> → <code>aaaaaaa</code>", "Succeeded"} {
+		if !strings.Contains(op, want) {
+			t.Errorf("Sync status of r1 has no %q: %s", want, op)
+		}
+	}
+	if op := body(get(h, "/apps/up/50-apps/node?key=op/gone")); !strings.Contains(op, "The agent no longer keeps that sync") {
+		t.Errorf("a sync no longer kept: %s", op)
+	}
+	if hist := body(get(h, "/apps/up/10-edge/node?key=history")); !strings.Contains(hist, "10-edge was never synced.") {
+		t.Errorf("no syncs: %s", hist)
+	}
+}
+
+func TestHistoryEntries(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	runs := []history.Run{
+		{ID: "4", Stack: "s", From: "c", Started: now.Add(-time.Minute), Result: history.Running},
+		{ID: "3", Stack: "s", From: "b", To: "c", Started: now.Add(-3 * time.Hour), Finished: now.Add(-2 * time.Hour), Result: history.Succeeded},
+		{ID: "2", Stack: "s", From: "b", To: "b", Started: now.Add(-5 * time.Hour), Finished: now.Add(-4 * time.Hour), Result: history.Unchanged},
+		{ID: "1", Stack: "s", From: "a", To: "b", Started: now.Add(-50 * time.Hour), Finished: now.Add(-49 * time.Hour), Result: history.Succeeded},
+	}
+	got := historyEntries(runs, "h1/s", now)
+	if got[0].Deployed || got[0].Restore != "" || got[0].Took != time.Minute {
+		t.Errorf("a sync that runs: %+v", got[0])
+	}
+	// The newest that moved the checkout is deployed until now, the one
+	// before until the next moved it.
+	if !got[1].Deployed || got[1].Active != 2*time.Hour || got[2].Deployed || !got[3].Deployed || got[3].Active != 47*time.Hour {
+		t.Errorf("active: %+v", got)
+	}
+	if got[3].Restore != "git restore --source=a --staged --worktree -- h1/s\ngit commit -m 'Roll s back to a' -- h1/s" {
+		t.Errorf("restore: %q", got[3].Restore)
+	}
+	for in, want := range map[string]string{"h1/50-apps": "h1/50-apps", "my stack": "'my stack'", "it's": `'it'\''s'`, "": "''"} {
+		if got := shellQuote(in); got != want {
+			t.Errorf("shellQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+	for d, want := range map[time.Duration]string{42 * time.Second: "42s", 59 * time.Minute: "59m", 3*time.Hour + 4*time.Minute: "3h 4m", 50 * time.Hour: "2d 2h"} {
+		if got := spell(d); got != want {
+			t.Errorf("spell(%v) = %q, want %q", d, got, want)
+		}
 	}
 }
 

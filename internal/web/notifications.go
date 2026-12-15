@@ -12,9 +12,9 @@ import (
 // notifications shows what each agent told Discord, or keeps when it has no
 // webhook (M5). Each host's part loads by itself.
 func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {
-	p := s.newPage(r, "notifications", "Notifications")
+	p := s.newPage(r, "notifications", requestLang(r).T(ui("Notifications")))
 	p.Shown = p.Hosts
-	s.render(w, http.StatusOK, "notifications", p)
+	s.render(w, r, http.StatusOK, "notifications", p)
 }
 
 // messagesView is one host's part of the notifications page: every message
@@ -37,11 +37,11 @@ func (s *Server) hostMessages(w http.ResponseWriter, r *http.Request) {
 			s.cfg.Log.Warn("agent", "host", a.Name, "err", err)
 		}
 		v.Err = err.Error()
-		s.render(w, http.StatusOK, "host-messages", v)
+		s.render(w, r, http.StatusOK, "host-messages", v)
 		return
 	}
 	v.Messages = m
-	s.render(w, http.StatusOK, "host-messages", v)
+	s.render(w, r, http.StatusOK, "host-messages", v)
 }
 
 // stateClass is the badge class of what became of a message.

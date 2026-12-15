@@ -1,0 +1,45 @@
+{{define "history-panel" -}}
+{{$running := and .History (eq (index .History 0).Run.Result "Running")}}
+<div class="drawer-head">
+  <div class="head-text"><div class="kindlabel">{{t "History and rollback"}}</div><h2>{{.App}}</h2></div>
+  {{template "close-btn"}}
+</div>
+<div class="drawer-body" data-poll="{{if $running}}2000{{else}}0{{end}}">
+{{if .Err}}<p class="msg bad">{{t .Err}}</p>
+{{else if .History}}
+<p class="muted small">{{t "The syncs the agent keeps, the newest first. A click opens one in Sync status. A sync is rolled back by a commit in Git: copy its command, run it in a clone, read the diff and push."}}</p>
+<ol class="hist">
+{{range .History}}{{$r := .Run}}
+<li class="hist-entry">
+  <button type="button" class="hist-head" data-node="op/{{$r.ID}}">
+    <span class="hist-col">
+      <span class="hist-row"><span class="hist-k">{{t "Started"}}</span><span title="{{local $r.Started}}">{{ago $r.Started}}</span></span>
+      <span class="hist-row"><span class="hist-k">{{t "Took"}}</span><span>{{spell .Took}}{{if eq $r.Result "Running"}} <span class="muted">{{t "so far"}}</span>{{end}}</span></span>
+      <span class="hist-row"><span class="hist-k">{{t "Initiated by"}}</span><span>{{if $r.Auto}}{{t "mizusaki, on its own"}}{{else}}{{$r.User}}{{end}}</span></span>
+      <span class="hist-row"><span class="hist-k">{{t "Result"}}</span><span>{{template "badge" $r.Result}}</span></span>
+      {{if .Deployed}}<span class="hist-row"><span class="hist-k">{{t "Active for"}}</span><span>{{spell .Active}}</span></span>{{end}}
+    </span>
+    <span class="hist-col">
+      {{$at := or $r.To $r.From}}
+      <span class="hist-row"><span class="hist-k">{{t "Revision"}}</span><span>{{if and $r.From $r.To (ne $r.From $r.To)}}<code>{{short $r.From}}</code> → <code>{{short $r.To}}</code>{{else if $at}}<code>{{short $at}}</code>{{else if $r.Target}}<code>{{short $r.Target}}</code>{{end}}</span></span>
+      {{if and $at $r.Target (ne $r.Target $at)}}<span class="hist-row"><span class="hist-k">{{t "Target"}}</span><span><code>{{short $r.Target}}</code></span></span>{{end}}
+      {{with $r.Commit}}
+      <span class="hist-row"><span class="hist-k">{{t "Authored by"}}</span><span>{{.Author}} <span class="muted" title="{{local .Time}}">{{ago .Time}}</span></span></span>
+      <span class="hist-subject" title="{{.Subject}}">{{.Subject}}</span>
+      {{else}}<span class="hist-row muted small">{{t "No author and message were kept for this sync."}}</span>{{end}}
+    </span>
+  </button>
+  {{with .Restore}}
+  <details class="hist-roll" data-run="{{$r.ID}}">
+    <summary>{{t "Roll back to"}} <code>{{short $r.From}}</code></summary>
+    <p class="muted small">{{t "Run it in a clone of the repository, read the diff and push; the next sync deploys it like any commit. It takes back this application's directory alone, so files it mounts from elsewhere stay as they are."}}</p>
+    <pre class="code" id="restore-{{$r.ID}}">{{.}}</pre>
+    <button type="button" class="btn small" data-copy="restore-{{$r.ID}}" data-copied="{{t "Copied"}}">{{t "Copy"}}</button>
+  </details>
+  {{end}}
+</li>
+{{end}}
+</ol>
+{{else}}<p class="muted">{{tf "%s was never synced." .App}}</p>{{end}}
+</div>
+{{- end}}

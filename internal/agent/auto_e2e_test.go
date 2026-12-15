@@ -134,6 +134,10 @@ func TestE2EAuto(t *testing.T) {
 		!e.Last.Started.Before(apps.Last.Started) || apps.Last.Unsettled {
 		t.Errorf("the automatic syncs: %+v\n%+v", e.Last, apps.Last)
 	}
+	// The run keeps the commit it deployed as Git describes it (R52).
+	if c := apps.Last.Commit; c == nil || c.ID != tip() || c.Author != "t" || c.Subject != "change" || c.Time.IsZero() {
+		t.Errorf("the commit of the sync: %+v", apps.Last.Commit)
+	}
 	if other.Sync != status.OutOfSync || !other.Manual || other.Auto || len(runs("60-other")) != 0 {
 		t.Errorf("the manual-only stack: %+v", other)
 	}
