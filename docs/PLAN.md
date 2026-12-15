@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. Next is the web UI in the shape of Argo CD (U1 to U4), then M6, the release candidate on real hosts. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. The web UI in the shape of Argo CD is built up to U3; next is U4, then M6, the release candidate on real hosts. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -77,6 +77,9 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R49 | The home page lists the applications of every host, as Argo CD's application list does: a summary on top, a row of filters, then the applications by host, as a list or as tiles. The server asks every agent at once and draws the page from their answers, waiting at most 5 seconds for each. A host that does not answer in time shows as not answering, and the others show as usual. Each host's part says when its agent answered, its checkout's commit and how far it is behind Git, its version of Compose and how many of its applications show. The page reads again every 10 seconds while its tab is shown, not while it is hidden, and once more when it is shown again. Refresh apps reads it again now. It does not ask an agent to fetch, so a new commit shows after the agent's next fetch |
 | R50 | The summary counts the applications on the hosts the host filter leaves: how many there are, with their services and hosts, and how many need a look; then Sync status, Health status and Auto sync (on, off, paused), each as a bar with a legend. A click on a value of a legend filters by it. Each legend counts the applications that the other filters leave, as Argo CD does, so picking OutOfSync does not drop Synced to zero. An application needs a look when its sync is not Synced, its health is neither Healthy nor Completed or its last sync failed. A host that does not answer has no applications to count, so the summary says how many hosts do not answer. The sidebar shows how many need a look on each host, and which hosts do not answer |
 | R51 | The filters are the host, sync, health and auto sync, needs a look only, and a search in the names of applications and services that ignores case. Images are not searched: an agent does not send them with the status, since an image can be built from a value of an `.env` file (R27). They and the choice of list or tiles live in the page's address alone, so a reload or a link shows the same list. A row and a tile show the application's health, its sync (Syncing while one runs), its services with the containers of services Git does not have, the commit of its last sync with its title, its auto sync, and its last sync with the result and who asked. A tile's Sync opens the application's page with its Sync panel. When no application matches, the page says so and links to the list without filters |
+| R52 | History, a button in an application's toolbar, opens a panel that lists its syncs newest first, as Argo CD's History and rollback does: every run the agent keeps (20 a stack), failed ones too, which Argo CD leaves out. A dry run leaves no run (R47). An entry shows when the sync started and how long it took, who started it (the automatic sync or the user), its result, and for a sync that succeeded and moved the commit, how long that commit stayed deployed: until the next such sync, or until now. It shows the commits from and to, with the author, time and subject of the one it deployed. The agent records them in the run when the sync starts (protocol 7), so older runs show the commit IDs alone. A click on an entry opens Sync status of that run, with its steps and what it did to each service (R46), and the address keeps it |
+| R53 | No button deploys an earlier commit (R19). An entry of a sync that succeeded and moved the commit shows a command to copy that makes the commit rolling the stack back: `git restore --source=<from> --staged --worktree -- <host>/<stack>`, then `git commit -- <host>/<stack>`, which leaves out work staged before. A path Git would read as a pattern goes in as `:(literal)`. It takes back the stack's directory alone, since the commits of a sync can change other stacks too (R2): `git revert <from>..<to>` would undo those as well. Files the stack mounts from outside its directory are not in the command. A person runs it in a clone, reads the diff and pushes, and the sync deploys it like any commit (R11) |
+| R54 | The web UI is in English or Korean, as ukai is. English is the default. A globe menu at the foot of the sidebar posts the choice to `/lang`, which keeps it in a `mizusaki_lang` cookie (a year, HttpOnly, SameSite=Lax) and returns to the page it came from, on this server only. HTMX requests carry the language in a header, so the parts that reload stay in it. Texts are looked up by their English, so one without a translation shows in English. A test collects the texts of the templates and the Go code and fails on one with no Korean, on a Korean entry nothing uses, and on a format whose verbs differ. API answers, logs and Discord messages stay in English |
 
 ### Proposed
 
@@ -97,6 +100,8 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | Syncing several applications at once, as Argo CD's Sync Apps does | The automatic sync brings them (R36), and a sync by hand goes one application at a time from its Sync panel (R45) |
 | Favorites, a sort menu and pages in the application list | A few hosts have about twenty applications. The list goes by host, then by name (R49) |
 | Regular expressions, label filters and a view of pie charts in the application list | The summary on top and the filters of R51 are enough for a few hosts |
+| Argo CD's Rollback and Redeploy in History | The stacks of a host share one checkout, so deploying an earlier commit for one stack holds up the others (R19). A commit made with the command of R53 rolls back instead |
+| Languages other than English and Korean, and the browser's language as the default | The people who use it read one of the two, and the menu sets it once (R54) |
 
 ## What the hash depends on
 
@@ -225,7 +230,7 @@ Before M6, the web UI takes the shape of Argo CD's screens, since that shape is 
 - U1. The application page: a status panel, the resource tree and a panel for the node picked in it. The agent sends the author and message of each commit (protocol 5).
 - U2. The Sync panel with its options, and the status of a sync step by step. The node panel gets what Git has, what runs and the diff between them.
 - U3. The application list: a summary on top, then a filter row and the applications by host. Tiles are an option.
-- U4. More in History, and a switch between Korean and English, as in ukai.
+- U4. A History panel with each sync's commit and a command that rolls the stack back, and a switch between English and Korean, as in ukai. The agent records the commit a sync deploys (protocol 7).
 
 Logs stay out (R35), and the home page is the application list.
 
@@ -259,6 +264,17 @@ U3 is done when:
 5. A tile's Sync opens the application's page with its Sync panel open.
 6. On an application's page, the resource tree fits whole at 100% when it opens, and its pane is at most 640px tall, as the mockup shows.
 7. The protocol stays 6, and no row, tile, count or search result holds a value from an `.env` file.
+
+U4 is done when:
+
+1. In `make local`, History in an application's toolbar opens a panel from the right with every sync the agent keeps for the stack, newest first, failed ones too. Each entry shows when it started, how long it took, who started it, its result, how long its commit stayed deployed, and the commits from and to with the author, time and subject of the one deployed (R52).
+2. A click on an entry opens Sync status of that run with its steps and services. The address keeps the panel and the run, so a reload opens them again.
+3. An entry of a sync that succeeded and moved the commit offers the command of R53 to copy. In `make local`, that command run in a clone of the local repository, committed and pushed, then synced, brings the stack's files and containers back to the earlier commit, and leaves the other stacks' directories as they were.
+4. The globe menu switches the whole web UI between English and Korean, including the parts that reload, a new tab and a page after signing in again. English shows when no cookie is set (R54).
+5. The test of R54 passes, and fails on a template text or a Go text with no Korean entry, and on a Korean entry nothing uses.
+6. API answers, logs and Discord messages are in English whichever language the web UI is in.
+7. An agent of protocol 6 is refused with the message to run the same release of both. Runs recorded before show the commit IDs alone.
+8. No entry, command or translated text holds a value from an `.env` file.
 
 ### M6. Release candidate
 
