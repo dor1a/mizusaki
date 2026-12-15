@@ -244,7 +244,7 @@ select, input[type="search"] { font: inherit; font-size: 13.5px; padding: 5px 8p
 .zoom .pct { min-width: 56px; font-size: 13px; color: var(--muted); border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
 
 /* v3: the pane is shorter than v2's calc(100vh - 380px) with 520px at least. */
-.tree-pane { position: relative; height: min(calc(100vh - 470px), 560px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tree-pane { position: relative; height: min(calc(100vh - 430px), 640px); min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background-color: var(--panel); background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 38%, transparent) 1px, transparent 1.5px); background-size: 20px 20px; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .tree-pane.dragging { cursor: grabbing; }
 .tree-pane.dragging .node { cursor: grabbing; }
 .world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
@@ -341,7 +341,7 @@ pre.code { margin: 0; padding: 12px 14px; background: var(--panel); border: 1px 
 </script>
 </head>
 <body>
-<div class="mock-banner">Mockup v3 of the mizusaki UI. Fake data; nothing here talks to a server. New in v3: a shorter tree pane and zoom (wheel, +/−, Fit).</div>
+<div class="mock-banner">Mockup v3 of the mizusaki UI. Fake data; nothing here talks to a server. New since v3: 100% fits the whole tree, a taller tree pane, and the Syncs table under the tree.</div>
 <div class="layout">
 <aside class="sidebar">
   <a class="brand" href="#/"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" aria-hidden="true">
@@ -879,19 +879,40 @@ function renderApp(a) {
     '<button type="button" class="btn" data-act="unfold-all">Unfold all</button>' +
     '<span class="muted small hint">Drag to move, wheel to zoom</span></div>' +
     '<div class="tree-pane" id="pane"><div class="world" id="world"><svg class="edges" id="edges" aria-hidden="true"></svg></div></div>' +
-    '<div id="res-list" hidden></div>';
+    '<div id="res-list" hidden></div>' +
+    '<h2 class="section-title">Syncs</h2><div id="syncs"></div>';
   renderStatusPanel(a);
+  renderSyncs(a);
   tree = makeTree(a);
+}
+// renderSyncs is the history of the application's syncs under the tree, as
+// the app has it: the newest first, from the commit of the one before.
+function renderSyncs(a) {
+  const el = $("#syncs");
+  if (!el) return;
+  if (!a.history.length) { el.innerHTML = '<p class="muted">' + a.name + " was never synced.</p>"; return; }
+  el.innerHTML = '<table class="list"><thead><tr><th>Started</th><th>Result</th><th>Commits</th><th>Recreated</th><th>Asked by</th><th>Took</th></tr></thead><tbody>' +
+    a.history.map((h, i) => {
+      const from = a.history[i + 1] ? a.history[i + 1].commit : "";
+      const commits = from && from !== h.commit ? "<code>" + from + "</code> → <code>" + h.commit + "</code>" : "<code>" + h.commit + "</code>";
+      return "<tr><td>" + ago(h.at) + "</td><td>" + (h.result === "Succeeded" ? '<span class="badge good">Succeeded</span>' : '<span class="badge bad">Failed</span>') +
+        (h.error ? '<p class="msg bad small" style="margin:4px 0 0">' + esc(h.error) + "</p>" : "") + "</td><td>" + commits + "</td><td>" +
+        (h.recreated.length ? h.recreated.map(esc).join(", ") : '<span class="muted">nothing</span>') + "</td><td>" + esc(h.by) + (h.by === "mizusaki" ? ' <span class="muted small">(auto)</span>' : "") +
+        "</td><td>" + dur(h.dur) + "</td></tr>";
+    }).join("") + "</tbody></table>";
 }
 function refreshApp(a) {
   $("#toolbar").innerHTML = toolbarHTML(a);
   renderStatusPanel(a);
+  renderSyncs(a);
   if (tree) tree.repaint();
   if (!$("#res-list").hidden) renderResList(a);
 }
 
 // ---------- Resource tree ----------
-const NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, DUR = 420;
+// 100% is the scale at which the whole tree fits the pane, never above 1 and
+// never below FLOOR, so the text stays readable; zoom goes to 200% of it.
+const NW = 236, NH = 60, GX = 130, GY = 26, ZMIN = 1, ZMAX = 2, FLOOR = 0.6, DUR = 420;
 const SVGNS = "http://www.w3.org/2000/svg";
 function buildNodes(a) {
   const root = { id: "root", kind: "stack", name: a.name, ref: a, parent: null, children: [] };
@@ -931,7 +952,7 @@ function makeTree(a) {
   const root = buildNodes(a);
   const all = [];
   (function walk(n, d) { n.depth = d; n.folded = false; n.removed = false; all.push(n); n.children.forEach((c) => walk(c, d + 1)); })(root, 0);
-  let s = 1, tx = 24, ty = 24, animId = 0, hoverN = null, query = "";
+  let s = 1, base = 1, tx = 24, ty = 24, animId = 0, hoverN = null, query = "";
 
   all.forEach((n) => {
     const el = document.createElement("div");
@@ -1053,10 +1074,10 @@ function makeTree(a) {
     pane.style.backgroundSize = 20 * s + "px " + 20 * s + "px";
     pane.style.backgroundPosition = tx + "px " + ty + "px";
     const pct = $("#zoom-pct");
-    if (pct) pct.textContent = Math.round(s * 100) + "%";
+    if (pct) pct.textContent = Math.round(s / base * 100) + "%";
   }
   function zoomAt(ns, cx, cy) {
-    ns = clamp(ns, ZMIN, ZMAX);
+    ns = clamp(ns, base * ZMIN, base * ZMAX);
     tx = cx - (cx - tx) * (ns / s);
     ty = cy - (cy - ty) * (ns / s);
     s = ns;
@@ -1073,6 +1094,13 @@ function makeTree(a) {
   }
   // Center: a tree wider than the pane starts at the left with 24px, a taller one
   // puts the root at the vertical middle.
+  // fit makes the scale at which the whole tree fits the pane its 100%.
+  function fit() {
+    const b = bbox(), W = pane.clientWidth, H = pane.clientHeight;
+    base = clamp(Math.min((W - 48) / b.w, (H - 48) / b.h), FLOOR, 1);
+    s = base;
+    center();
+  }
   function center() {
     const b = bbox(), W = pane.clientWidth, H = pane.clientHeight;
     tx = b.w * s + 48 > W ? 24 - b.x0 * s : (W - b.w * s) / 2 - b.x0 * s;
@@ -1167,7 +1195,7 @@ function makeTree(a) {
 
   layout();
   all.forEach((n) => { n.cur = null; });
-  center();
+  fit();
   animate(true);
 
   return {
@@ -1184,7 +1212,7 @@ function makeTree(a) {
     },
     center, foldAll,
     zoom(f) { zoomAt(s * f, pane.clientWidth / 2, pane.clientHeight / 2); },
-    zoomReset() { zoomAt(1, pane.clientWidth / 2, pane.clientHeight / 2); },
+    zoomReset() { zoomAt(base, pane.clientWidth / 2, pane.clientHeight / 2); },
     filter,
     find(id) { return all.find((n) => n.id === id); },
   };
