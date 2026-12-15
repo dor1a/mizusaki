@@ -64,14 +64,15 @@ func historyEntries(runs []history.Run, dir string, now time.Time) []historyEntr
 // was at commit from (R53). It takes back the directory alone: the commits
 // of a sync can change other stacks too, which git revert would undo as well.
 // The commit names the path, so work staged before stays out of it, and a
-// path Git would read as a pattern or as magic is marked literal.
+// path Git would read as a pattern or as magic is marked literal. The two
+// are joined by &&, so a restore that fails commits nothing.
 func restoreCommand(from, dir, stack string) string {
 	short := from[:min(7, len(from))]
 	path := dir
 	if strings.ContainsAny(dir, ":*?[\\") {
 		path = ":(literal)" + dir
 	}
-	return fmt.Sprintf("git restore --source=%s --staged --worktree -- %s\ngit commit -m %s -- %s",
+	return fmt.Sprintf("git restore --source=%s --staged --worktree -- %s &&\n  git commit -m %s -- %s",
 		from, shellQuote(path), shellQuote("Roll "+stack+" back to "+short), shellQuote(path))
 }
 

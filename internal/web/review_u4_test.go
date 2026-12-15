@@ -40,7 +40,7 @@ func TestReviewU4(t *testing.T) {
 	if c := restoreCommand("abc", ":!lab/50-apps", "50-apps"); !strings.Contains(c, `-- ':(literal):!lab/50-apps'`) {
 		t.Errorf("magic: %s", c)
 	}
-	if c := restoreCommand("abc", "h1/50-apps", "50-apps"); c != "git restore --source=abc --staged --worktree -- h1/50-apps\ngit commit -m 'Roll 50-apps back to abc' -- h1/50-apps" {
+	if c := restoreCommand("abc", "h1/50-apps", "50-apps"); c != "git restore --source=abc --staged --worktree -- h1/50-apps &&\n  git commit -m 'Roll 50-apps back to abc' -- h1/50-apps" {
 		t.Errorf("plain: %q", c)
 	}
 	if git, err := exec.LookPath("git"); err == nil {
@@ -187,7 +187,7 @@ func TestReviewU4(t *testing.T) {
 	}
 
 	// 11. The catalog test reads which argument goes where.
-	for in, want := range map[string][]string{"%s on %s": {"1:s", "2:s"}, "%[1]s의 %[1]s": {"1:s", "1:s"}, "by %v": {"1:v"}, "100%": nil, "%[2]s보다 %[1]s개": {"2:s", "1:s"}} {
+	for in, want := range map[string][]string{"%s on %s": {"1:s", "2:s"}, "%[1]s의 %[1]s": {"1:s", "1:s"}, "by %v": {"1:v"}, "100%": nil, "%[2]s보다 %[1]s개": {"2:s", "1:s"}, "%5[1]s": {"1:s"}, "%[1]5s %%": {"1:s"}} {
 		if got := args(in); !slices.Equal(got, want) {
 			t.Errorf("args(%q) = %v, want %v", in, got, want)
 		}

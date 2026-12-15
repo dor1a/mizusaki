@@ -530,7 +530,7 @@ func TestHistoryPanel(t *testing.T) {
 		"Ann &lt;ann&gt;", "feat: &lt;b&gt;x&lt;/b&gt;", "No author and message were kept for this sync.",
 		// r1 deployed aaaaaaa until r2 moved the checkout, an hour later.
 		"Active for</span><span>1h 59m</span>",
-		"git restore --source=9999999999 --staged --worktree -- 50-apps\ngit commit -m &#39;Roll 50-apps back to 9999999&#39; -- 50-apps",
+		"git restore --source=9999999999 --staged --worktree -- 50-apps &amp;&amp;\n  git commit -m &#39;Roll 50-apps back to 9999999&#39; -- 50-apps",
 		`data-copy="restore-r1"`, `data-poll="0"`,
 	} {
 		if !strings.Contains(hist, want) {
@@ -572,7 +572,7 @@ func TestHistoryEntries(t *testing.T) {
 	if !got[1].Deployed || got[1].Active != 2*time.Hour || got[2].Deployed || !got[3].Deployed || got[3].Active != 47*time.Hour {
 		t.Errorf("active: %+v", got)
 	}
-	if got[3].Restore != "git restore --source=a --staged --worktree -- h1/s\ngit commit -m 'Roll s back to a' -- h1/s" {
+	if got[3].Restore != "git restore --source=a --staged --worktree -- h1/s &&\n  git commit -m 'Roll s back to a' -- h1/s" {
 		t.Errorf("restore: %q", got[3].Restore)
 	}
 	for in, want := range map[string]string{"h1/50-apps": "h1/50-apps", "my stack": "'my stack'", "it's": `'it'\''s'`, "": "''"} {

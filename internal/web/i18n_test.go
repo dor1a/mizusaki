@@ -219,21 +219,25 @@ func args(format string) []string {
 	var out []string
 	next := 1
 	for i := 0; i < len(format); i++ {
-		if format[i] != '%' || i+1 >= len(format) {
+		if format[i] != '%' {
 			continue
 		}
 		i++
-		if format[i] == '%' {
+		if i < len(format) && format[i] == '%' {
 			continue
 		}
 		n := next
-		if format[i] == '[' {
-			j := strings.IndexByte(format[i:], ']')
-			if j < 0 {
-				return append(out, "bad")
+		// Flags, width, precision and an [n] may come before the verb.
+		for i < len(format) && strings.IndexByte("+-# 0123456789.*[", format[i]) >= 0 {
+			if format[i] == '[' {
+				j := strings.IndexByte(format[i:], ']')
+				if j < 0 {
+					return append(out, "bad")
+				}
+				n, _ = strconv.Atoi(format[i+1 : i+j])
+				i += j
 			}
-			n, _ = strconv.Atoi(format[i+1 : i+j])
-			i += j + 1
+			i++
 		}
 		if i >= len(format) || !('a' <= format[i] && format[i] <= 'z' || 'A' <= format[i] && format[i] <= 'Z') {
 			continue // a % that is not a verb, as in "100%"
