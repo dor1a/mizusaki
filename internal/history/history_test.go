@@ -193,3 +193,24 @@ func TestCleared(t *testing.T) {
 		t.Errorf("fine went: %q", c)
 	}
 }
+
+// TestStop has a sync that stopped between two steps get a Failed step of
+// its own, and one that stopped in a step have that step Failed.
+func TestStop(t *testing.T) {
+	now := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	between := Run{Steps: []Step{{Name: StepLock, State: StepDone}}}
+	between.Stop(now, "the checkout cannot be read")
+	if len(between.Steps) != 2 || between.Steps[1].Name != StepStopped || between.Steps[1].State != StepFailed || between.Steps[1].Err != "the checkout cannot be read" {
+		t.Errorf("between steps: %+v", between.Steps)
+	}
+	in := Run{Steps: []Step{{Name: StepLock, State: StepDone}, {Name: StepFetch, State: StepRunning}}}
+	in.Stop(now, "fetching from Git")
+	if len(in.Steps) != 2 || in.Steps[1].State != StepFailed || !in.Steps[1].Finished.Equal(now) {
+		t.Errorf("in a step: %+v", in.Steps)
+	}
+	failed := Run{Steps: []Step{{Name: StepFetch, State: StepFailed, Err: "x"}}}
+	failed.Stop(now, "x")
+	if len(failed.Steps) != 1 {
+		t.Errorf("a step failed already: %+v", failed.Steps)
+	}
+}

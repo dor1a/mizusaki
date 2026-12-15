@@ -14,7 +14,7 @@ import (
 // Version goes up when a message changes so that the other side would
 // misread it. Each side sends its own in VersionHeader and refuses another.
 const (
-	Version       = "5"
+	Version       = "6"
 	VersionHeader = "Mizusaki-Protocol"
 )
 
@@ -26,8 +26,10 @@ const (
 	PathSync    = "/api/v1/stacks/{stack}/sync"
 	PathHistory = "/api/v1/stacks/{stack}/history"
 	PathPause   = "/api/v1/stacks/{stack}/pause"
-	// PathService also takes the name of a service.
-	PathService = "/api/v1/stacks/{stack}/services/{service}"
+	// PathService also takes the name of a service, and PathServiceGit
+	// answers its ServiceGit.
+	PathService    = "/api/v1/stacks/{stack}/services/{service}"
+	PathServiceGit = "/api/v1/stacks/{stack}/services/{service}/git"
 	// PathMounts answers Mounts, and PathContainer, which also takes the
 	// short ID of a container, a Container.
 	PathMounts    = "/api/v1/stacks/{stack}/mounts"
@@ -38,10 +40,91 @@ const (
 )
 
 // SyncRequest asks an agent to sync one stack. It answers 202 with the
-// history.Run it started, or 409 with why it did not.
+// history.Run it started, or 409 with why it did not. A dry run is answered
+// 200 with a Plan, and changes nothing (R47).
 type SyncRequest struct {
 	// User is who asks, as the server names them.
 	User string `json:"user"`
+	// Prune is nil to go by the stack's setting (R39).
+	Prune *bool `json:"prune,omitempty"`
+	// Force recreates the services synced even when they are Synced (R45).
+	Force bool `json:"force,omitempty"`
+	// Services are the services to sync, all when empty. Compose runs on them
+	// alone, so what they depend on stays as it is.
+	Services []string `json:"services,omitempty"`
+	DryRun   bool     `json:"dry_run,omitempty"`
+	// Commit is the commit in Git the one who asks saw, "" for any. A sync
+	// is refused when Git has another by the time it starts, before the
+	// checkout is written, so what was confirmed is what is synced.
+	Commit string `json:"commit,omitempty"`
+}
+
+// Plan is what a sync would do, as a dry run works it out from the files:
+// it does not run Compose (R47).
+type Plan struct {
+	// From is the checkout's commit and To the one in Git.
+	From string `json:"from"`
+	To   string `json:"to"`
+	// Commits are those a sync would bring that change the stack, the
+	// newest first. Behind is how many commits the checkout would move by,
+	// those of other stacks too.
+	Commits []git.Commit `json:"commits,omitempty"`
+	Behind  int          `json:"behind,omitempty"`
+	// Refused is why a sync would be refused now, "" when it would start.
+	Refused string `json:"refused,omitempty"`
+	// Prune is whether the sync would prune, as asked or by the setting.
+	Prune bool `json:"prune,omitempty"`
+	Force bool `json:"force,omitempty"`
+	// Services are what it would do to each service, by name.
+	Services []PlanService `json:"services,omitempty"`
+	// Removes are the containers prune would remove, by service and number.
+	// Unsure is set when the files do not tell which services Git no longer
+	// has: those in Git cannot be cut out of the Compose file, or the
+	// checkout's files cannot be read. Prune can remove more than Removes.
+	Removes []string `json:"removes,omitempty"`
+	Unsure  bool     `json:"unsure,omitempty"`
+	// Diff is the text of what Git changes in the stack's files, as Diff has
+	// it.
+	Diff Diff `json:"diff"`
+}
+
+// PlanService is what a sync would do to one service, and why.
+type PlanService struct {
+	Name string `json:"name"`
+	// Recreate is set when a sync would make its containers again, Gone for
+	// a service Git no longer has, New for one only Git has, and Skip for
+	// one left out of the sync.
+	Recreate bool     `json:"recreate,omitempty"`
+	Gone     bool     `json:"gone,omitempty"`
+	New      bool     `json:"new,omitempty"`
+	Skip     bool     `json:"skip,omitempty"`
+	Why      []string `json:"why,omitempty"`
+}
+
+// ServiceGit is what Git has for one service: its block of the Compose file
+// as written, and what Git changes in it and in the files it mounts (R48).
+type ServiceGit struct {
+	// File is the Compose file, from the host's directory, and Commit the
+	// commit Desired is from: the one in Git, or the checkout's when Git is
+	// not followed.
+	File   string `json:"file"`
+	Commit string `json:"commit"`
+	// Desired is the service's block, its variables left as ${...}. Whole is
+	// set when it is the whole file, as the block could not be cut out, and
+	// Gone when Git no longer has the service.
+	Desired string `json:"desired,omitempty"`
+	Whole   bool   `json:"whole,omitempty"`
+	Gone    bool   `json:"gone,omitempty"`
+	// Diff is what Git changes against the checkout, From to Commit: the
+	// part of the Compose file that touches the block, and the files the
+	// service mounts.
+	From string `json:"from,omitempty"`
+	Diff string `json:"diff,omitempty"`
+	Cut  bool   `json:"cut,omitempty"`
+	// Hidden is how many files it mounts change at paths a variable picks.
+	// They are left out of Diff: a value from an env file says where they
+	// are (R27).
+	Hidden int `json:"hidden,omitempty"`
 }
 
 // PauseRequest pauses the automatic sync of a stack (R40), or starts it

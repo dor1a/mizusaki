@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/git"
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/server"
 	"github.com/dor1a/mizusaki/internal/status"
@@ -160,6 +162,43 @@ type nodeView struct {
 	// DockerErr is why Docker's details of a container of no service are
 	// not there.
 	DockerErr string
+
+	// Tip is the commit Git has, for the Sync panel.
+	Tip *git.Commit
+	// Form is the Sync panel's (R45), Plan what a dry run found or what to
+	// confirm (R47), and PlanDiff its diff.
+	Form     syncForm
+	Plan     *protocol.Plan
+	PlanDiff []diffFile
+	// Moved is the commit the panel showed, when Git has another by the
+	// question to confirm.
+	Moved string
+	// Run is the sync Sync status shows (R46), Running set while it runs and
+	// Busy the application of a sync of another the host runs.
+	Run      *history.Run
+	Running  bool
+	Busy     string
+	Duration string
+	Steps    []opStep
+	Results  []opResult
+	// SvcStatus is a service's status, and Git, GitDiff and GitErr what Git
+	// has for it (R48).
+	SvcStatus *status.Service
+	Live      []liveRow
+	Git       *protocol.ServiceGit
+	GitDiff   []diffFile
+	GitErr    string
+}
+
+// liveRow is one container of a service as Live shows it (R48): whether its
+// config hash is the one the files give, and what runs.
+type liveRow struct {
+	Name    string
+	Sync    status.Sync
+	State   string
+	Image   string
+	Digest  string
+	Started time.Time
 }
 
 // nodeEvent is an event of a container, with the container it is of.
@@ -240,6 +279,26 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			slices.SortStableFunc(v.Events, func(x, y nodeEvent) int { return cmp.Compare(y.Time.UnixNano(), x.Time.UnixNano()) })
+			// Live, Diff and Desired (R48), and whether it can be synced.
+			if report, err := a.Status(r.Context()); err == nil && stackOf(&v, report) {
+				if i := slices.IndexFunc(v.Stack.Services, func(s status.Service) bool { return s.Name == sv.Name }); i >= 0 {
+					v.SvcStatus = &v.Stack.Services[i]
+				}
+			}
+			for _, c := range sv.Containers {
+				row := liveRow{Name: ctrName(sv.Name, c.Number, shortID(c.ID)), State: c.State, Image: c.Image, Digest: c.Digest, Started: c.StartedAt}
+				if v.SvcStatus != nil {
+					if i := slices.IndexFunc(v.SvcStatus.Containers, func(sc status.Container) bool { return sc.ID == shortID(c.ID) }); i >= 0 {
+						row.Sync = v.SvcStatus.Containers[i].Sync
+					}
+				}
+				v.Live = append(v.Live, row)
+			}
+			if g, err := a.ServiceGit(r.Context(), v.App, sv.Name); err != nil {
+				v.GitErr = err.Error()
+			} else {
+				v.Git, v.GitDiff = &g, parseDiff(g.Diff)
+			}
 		case "ctr":
 			i := slices.IndexFunc(sv.Containers, func(c protocol.Container) bool { return more != "" && strings.HasPrefix(c.ID, more) })
 			if i < 0 {
@@ -259,6 +318,35 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 			}
 			v.Mount = &sv.Mounts[i]
 			v.Name = strings.TrimPrefix(v.Mount.Source, "./")
+		}
+	case "sync", "op":
+		// The Sync panel (R45), for one service when the key names it, and
+		// Sync status (R46).
+		report, err := a.Status(r.Context())
+		if err != nil {
+			v.Err = err.Error()
+			break
+		}
+		if !stackOf(&v, report) {
+			v.Err = server.ErrNoStack.Error()
+			break
+		}
+		v.Name = v.App
+		if kind == "sync" {
+			v.Form = syncForm{Panel: true, Prune: v.Stack.Prune}
+			if rest != "" {
+				v.Form.Services = []string{rest}
+			}
+			break
+		}
+		if rs := report.Syncing; rs != nil && rs.Stack != v.App {
+			v.Busy = rs.Stack
+		}
+		switch {
+		case report.Syncing != nil && report.Syncing.Stack == v.App:
+			s.operation(&v, *report.Syncing)
+		case v.Stack.Last != nil:
+			s.operation(&v, *v.Stack.Last)
 		}
 	default:
 		v.Err = "Nothing in the tree goes by that name."

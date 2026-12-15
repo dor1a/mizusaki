@@ -62,6 +62,10 @@ type Service struct {
 	// Mounts is set when files mounted into it changed since its container
 	// was made. Compose does not see that, so a sync recreates it.
 	Mounts bool `json:"mounts,omitempty"`
+	// Git is why a sync to the commit in Git would change it, when Git has
+	// what the checkout does not. Sync does not count it: it compares the
+	// checkout with what runs.
+	Git []string `json:"git,omitempty"`
 	// Containers are in the order of their numbers.
 	Containers []Container `json:"containers,omitempty"`
 }

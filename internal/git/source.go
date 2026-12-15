@@ -165,6 +165,23 @@ func (s *Source) Count(ctx context.Context, from, tip string) (int, error) {
 	return n, err
 }
 
+// Changed are the files that change at paths from one commit to another,
+// from the top of the repository. It is nil without a path.
+func (s *Source) Changed(ctx context.Context, from, tip string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, err := s.git(ctx, slices.Concat([]string{"diff", "--name-only", "--no-renames", "-z", from, tip, "--"}, paths)...)
+	return fields(out), err
+}
+
+// Added are the files the commit tip has and from does not, from the top of
+// the repository.
+func (s *Source) Added(ctx context.Context, from, tip string) ([]string, error) {
+	out, err := s.git(ctx, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", from, tip)
+	return fields(out), err
+}
+
 // Pending returns what changed at paths from one commit to another: the
 // files by name, and how many there are at the paths only counted, which can
 // be under the others. The paths are from the top of the repository.

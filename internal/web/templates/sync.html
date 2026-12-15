@@ -1,0 +1,202 @@
+{{define "diff-files" -}}
+{{range .}}
+<section class="diff">
+  <div class="diff-head"><code>{{.Name}}</code>{{with .What}} <span class="tag">{{.}}</span>{{end}}</div>
+  {{if .Lines}}<pre>{{range .Lines}}<span class="{{.Kind}}">{{.Text}}
+</span>{{end}}</pre>{{end}}
+</section>
+{{end}}
+{{- end}}
+
+{{define "sync-hidden" -}}
+<input type="hidden" name="panel" value="1">
+{{if .Form.Prune}}<input type="hidden" name="prune" value="1">{{end}}
+{{if .Form.Force}}<input type="hidden" name="force" value="1">{{end}}
+{{with .Form.Commit}}<input type="hidden" name="commit" value="{{.}}">{{end}}
+{{range .Form.Services}}<input type="hidden" name="services" value="{{.}}">{{end}}
+{{range .Form.Shown}}<input type="hidden" name="shown" value="{{.}}">{{end}}
+{{- end}}
+
+{{define "sync-panel" -}}
+<div class="drawer-head">
+  <div class="head-text"><div class="kindlabel">Sync</div><h2>{{.App}}</h2></div>
+  {{template "close-btn"}}
+</div>
+<div class="drawer-body" data-poll="0">
+{{if .Err}}<p class="msg bad">{{.Err}}</p>
+{{else if .Stack.Manual}}<p class="msg">{{.App}} is synced by hand only (.cd/mizusaki.json).</p>
+{{else if .Report.Settings}}<p class="msg bad">No application here can be synced until the settings in Git are fixed: {{.Report.Settings}}</p>
+{{else}}
+<form class="sync-form" hx-post="/apps/{{seg .Host}}/{{seg .App}}/sync" hx-target="#drawer-content" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
+  <input type="hidden" name="panel" value="1">
+  <input type="hidden" name="commit" value="{{.Want}}">
+  <p class="muted small">Synchronizing {{.Host}}/{{.App}} from {{with .Report.Source}}{{.Branch}} in Git{{else}}the checkout as it is{{end}}.</p>
+  {{with .Form.Msg}}<p class="msg bad">{{.}}</p>{{end}}
+  <div class="table-scroll"><table class="list facts"><tbody>
+    <tr><th scope="row">Revision</th><td>{{with .Report.Source}}{{if .Commit}}{{.Branch}} <code>{{short .Commit}}</code>{{else}}not fetched yet{{end}}{{else}}checkout <code>{{short .Report.Checkout.Commit}}</code>{{end}}{{template "commit" .Tip}}</td></tr>
+  </tbody></table></div>
+  <fieldset class="sync-opts">
+    <legend>Options</legend>
+    <label><input type="checkbox" name="prune" value="1"{{if .Form.Prune}} checked{{end}}> <b>Prune</b> <span class="muted">Removes the containers of services gone from Git, for this sync{{if .Stack.Prune}}. It is on for {{.App}}{{end}}.</span></label>
+    <label><input type="checkbox" name="dry_run" value="1"{{if .Form.DryRun}} checked{{end}}> <b>Dry run</b> <span class="muted">Changes nothing, and shows what a sync would do.</span></label>
+    <label><input type="checkbox" name="force" value="1"{{if .Form.Force}} checked{{end}}> <b>Force</b> <span class="muted">Recreates the chosen services even when they are Synced.</span></label>
+  </fieldset>
+  {{with .Report.Window}}<p class="muted small">The sync window {{.}} is on. It holds back automatic syncs, not this one.</p>{{end}}
+  {{if .Stack.Services}}
+  <div class="pick-head"><b>Services</b> <span class="links"><a href="#" data-pick="all">all</a> / <a href="#" data-pick="out">out of sync</a> / <a href="#" data-pick="none">none</a></span></div>
+  <ul class="pick">{{range .Stack.Services}}
+    <li><input type="hidden" name="shown" value="{{.Name}}"><label><input type="checkbox" name="services" value="{{.Name}}"{{if or (ne .Sync "Synced") .Git}} data-out="1"{{end}}{{if $.Chosen .Name}} checked{{end}}> {{template "sicon" (print .Sync)}}<span>{{.Name}}</span>{{if .Git}} <span class="muted small">changes in Git</span>{{end}}</label></li>{{end}}
+  </ul>
+  <p class="muted small">{{if .Some}}<span class="warn-text">Only the chosen services are synced.</span> {{end}}A sync of some services leaves the others as they are, and what the chosen ones depend on as well.</p>
+  {{else}}<p class="muted small">The host has no service of {{.App}} yet. A sync brings up what Git has.</p>{{end}}
+  <div class="form-actions"><button type="submit" class="btn primary">Synchronize</button><button type="button" class="btn" data-act="close">Cancel</button></div>
+</form>
+{{end}}
+</div>
+{{- end}}
+
+{{define "confirm-panel" -}}
+<div class="drawer-head">
+  <div class="head-text"><div class="kindlabel">Sync</div><h2>{{.App}}</h2></div>
+  {{template "close-btn"}}
+</div>
+<div class="drawer-body" data-poll="0">
+<form class="sync-form" hx-post="/apps/{{seg .Host}}/{{seg .App}}/sync" hx-target="#drawer-content" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
+  {{template "sync-hidden" .}}
+  {{with .Form.Msg}}<p class="msg bad">{{.}}</p>{{end}}
+  {{with .Plan}}{{if .To}}
+  {{with $.Moved}}<p class="warn-text">Git has <code>{{short $.Plan.To}}</code> now, not <code>{{short .}}</code> that the panel showed. Synchronize syncs <code>{{short $.Plan.To}}</code>.</p>{{end}}
+  <div class="table-scroll"><table class="list facts"><tbody>
+    <tr><th scope="row">Revision</th><td>{{if ne .From .To}}<code>{{short .From}}</code> → <code>{{short .To}}</code>{{else}}<code>{{short .To}}</code>{{end}}</td></tr>
+  </tbody></table></div>
+  {{end}}{{if or .Removes .Unsure}}
+  {{if .Removes}}<h3 class="section-title">Prune {{many (len .Removes) "container"}}?</h3>
+  <p>Prune removes these containers of services gone from Git. Compose keeps their volumes.</p>
+  <ul class="plain">{{range .Removes}}<li><code>{{.}}</code></li>{{end}}</ul>
+  {{else}}<h3 class="section-title">Prune?</h3>{{end}}
+  {{if .Unsure}}<p class="warn-text">The files do not tell which services Git no longer has, so which more containers prune removes is not known: it removes those of every one.</p>{{end}}
+  <label class="confirm">Type <code>prune</code> to remove them <input type="text" name="confirm" autocomplete="off" spellcheck="false" required></label>
+  {{end}}{{end}}
+  {{if .Form.Force}}
+  <h3 class="section-title">Synchronize with force?</h3>
+  <p>Force recreates the chosen services even when they are Synced: their containers stop and start again.</p>
+  <input type="hidden" name="forced" value="1">
+  {{end}}
+  <div class="form-actions"><button type="submit" class="btn primary">Synchronize</button><button type="button" class="btn" data-node="sync">Back</button></div>
+</form>
+</div>
+{{- end}}
+
+{{define "plan-panel" -}}
+<div class="drawer-head">
+  <div class="head-text"><div class="kindlabel">Dry run</div><h2>{{.App}}</h2></div>
+  {{template "close-btn"}}
+</div>
+<div class="drawer-body" data-poll="0">
+{{with .Plan}}
+<p class="muted small">Nothing was changed. This is what a sync would do, as the files in Git say: Compose does not read them until the sync.</p>
+{{with .Refused}}<p class="msg bad">A sync would be refused: {{.}}</p>{{end}}
+<div class="table-scroll"><table class="list facts"><tbody>
+  <tr><th scope="row">Revision</th><td>{{if ne .From .To}}<code>{{short .From}}</code> → <code>{{short .To}}</code>{{with .Behind}}, {{many . "commit"}}{{end}}{{else}}<code>{{short .To}}</code>, as the checkout has it{{end}}</td></tr>
+  <tr><th scope="row">Options</th><td>{{if .Prune}}prune{{else}}no prune{{end}}{{if .Force}}, force{{end}}</td></tr>
+</tbody></table></div>
+{{if gt .Behind (len .Commits)}}<p class="muted small">{{if .Commits}}The other commits change other applications{{else}}Together they leave the files of {{$.App}} as they are{{end}}, and the checkout moves to <code>{{short .To}}</code> all the same.</p>{{end}}
+{{if .Commits}}
+<h3 class="section-title">Commits that change {{$.App}}</h3>
+<div class="table-scroll"><table class="list commits"><tbody>{{range .Commits}}<tr><td class="c-commit"><code>{{short .ID}}</code></td><td>{{.Subject}}</td><td class="muted c-who">{{.Author}}</td></tr>{{end}}</tbody></table></div>
+{{end}}
+<h3 class="section-title">Services</h3>
+{{if .Services}}<div class="table-scroll"><table class="list"><thead><tr><th>Service</th><th>A sync would</th><th>Why</th></tr></thead><tbody>
+{{range .Services}}<tr><td>{{.Name}}</td><td>{{if .Skip}}leave it: not chosen{{else if .Gone}}{{if $.Plan.Prune}}<b>remove its containers</b>{{else}}leave its containers running{{end}}{{else if .New}}<b>create it</b>{{else if .Recreate}}<b>recreate it</b>{{else}}leave it{{end}}</td><td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td></tr>{{end}}
+</tbody></table></div>{{else}}<p class="muted">No service.</p>{{end}}
+{{if .Removes}}<h3 class="section-title">Prune removes</h3><ul class="plain">{{range .Removes}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
+{{if .Unsure}}<p class="warn-text">The files do not tell which services Git no longer has{{if .Prune}}, so which more containers prune removes is not known{{end}}.</p>{{end}}
+<h3 class="section-title">Diff</h3>
+{{if $.PlanDiff}}{{template "diff-files" $.PlanDiff}}{{else}}<p class="muted">Git changes no file of {{$.App}}.</p>{{end}}
+{{if .Diff.Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
+{{with .Diff.Elsewhere}}<p class="muted">{{many . "more file"}} changed too. They are not shown: a value from an env file can say where they are.</p>{{end}}
+<form class="sync-form" hx-post="/apps/{{seg $.Host}}/{{seg $.App}}/sync" hx-target="#drawer-content" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
+  {{template "sync-hidden" $}}
+  <div class="form-actions"><button type="submit" class="btn primary"{{if .Refused}} disabled{{end}}>Synchronize</button><button type="button" class="btn" data-node="sync">Back</button></div>
+</form>
+{{end}}
+</div>
+{{- end}}
+
+{{define "stepicon" -}}
+{{if eq . "Running"}}{{template "sicon" "Running"}}{{else if eq . "Done"}}{{template "sicon" "Succeeded"}}{{else if eq . "Failed"}}{{template "sicon" "Failed"}}{{else}}<svg class="ico s-skip" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 12h10"/></svg>{{end}}
+{{- end}}
+
+{{define "op-panel" -}}
+<div class="drawer-head">
+  <div class="head-text"><div class="kindlabel">Sync status</div><h2>{{.App}}</h2></div>
+  {{template "close-btn"}}
+</div>
+<div class="drawer-body" data-poll="{{if .Running}}1000{{else}}10000{{end}}">
+{{if .Err}}<p class="msg bad">{{.Err}}</p>
+{{else}}
+{{with .Busy}}<p class="msg">The host is syncing {{.}} now.</p>{{end}}
+{{with .Run}}
+<div class="table-scroll"><table class="list facts"><tbody>
+  <tr><th scope="row">Operation</th><td>{{if .Auto}}Automatic sync{{else}}Sync{{end}} <code class="muted">{{.ID}}</code></td></tr>
+  <tr><th scope="row">Phase</th><td>{{template "badge" .Result}}{{if eq .Result "Unchanged"}} <span class="muted">nothing had to change</span>{{end}}{{if .Unsettled}} <span class="muted">but it is still not as Git has it</span>{{end}}</td></tr>
+  {{with .Err}}<tr><th scope="row">Message</th><td class="bad">{{.}}</td></tr>{{end}}
+  <tr><th scope="row">Started</th><td><span title="{{local .Started}}">{{ago .Started}}</span></td></tr>
+  <tr><th scope="row">Duration</th><td>{{$.Duration}}</td></tr>
+  {{if not .Finished.IsZero}}<tr><th scope="row">Finished</th><td><span title="{{local .Finished}}">{{ago .Finished}}</span></td></tr>{{end}}
+  <tr><th scope="row">Revision</th><td>{{if and .From .To (ne .From .To)}}<code>{{short .From}}</code> → <code>{{short .To}}</code>{{else if .To}}<code>{{short .To}}</code>{{else if .Target}}<code>{{short .Target}}</code>{{end}}</td></tr>
+  <tr><th scope="row">Initiated by</th><td>{{if .Auto}}mizusaki, on its own{{else}}{{.User}}{{end}}</td></tr>
+  <tr><th scope="row">Options</th><td>{{if .Options.Prune}}prune, {{end}}{{if .Options.Force}}force, {{end}}{{if .Options.Services}}{{range $i, $s := .Options.Services}}{{if $i}}, {{end}}{{$s}}{{end}}{{else}}all services{{end}}</td></tr>
+</tbody></table></div>
+{{if $.Steps}}
+<h3 class="section-title">Steps</h3>
+<ol class="steps">{{range $.Steps}}<li class="step st-{{.State}}">{{template "stepicon" .State}}<span class="step-label">{{.Label}}</span><span class="muted small step-took">{{if eq .State "Skipped"}}not needed{{else}}{{.Took}}{{end}}</span>{{with .Err}}<div class="bad small step-err">{{.}}</div>{{end}}</li>{{end}}</ol>
+{{else}}<p class="muted small">This sync ran before mizusaki kept the steps of a sync.</p>{{end}}
+{{if $.Results}}
+<h3 class="section-title">Result</h3>
+<div class="table-scroll"><table class="list"><thead><tr><th>Service</th><th>The sync</th><th>Health now</th></tr></thead><tbody>
+{{range $.Results}}<tr><td>{{.Service}}</td><td>{{.Did}}</td><td>{{with .Health}}{{template "st-health" .}}{{end}}</td></tr>{{end}}
+</tbody></table></div>
+{{end}}
+{{else}}<p class="muted">{{.App}} was never synced.</p>{{end}}
+{{end}}
+</div>
+{{- end}}
+
+{{define "svc-live" -}}
+<p class="muted small">What Docker runs, against what the files give. It is not a manifest: what Docker holds has values from env files, and they stay on the host.</p>
+{{with .SvcStatus}}{{with .Why}}<ul class="notes-list">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}{{end}}
+{{if .Live}}<div class="table-scroll"><table class="list">
+  <thead><tr><th>Container</th><th>Config hash</th><th>State</th><th>Image</th><th>Started</th></tr></thead>
+  <tbody>{{range .Live}}<tr>
+    <td><code>{{.Name}}</code></td>
+    <td>{{if eq .Sync "Synced"}}the one the files give{{else if .Sync}}<span class="badge warn">not the one the files give</span>{{else}}<span class="muted">not known</span>{{end}}</td>
+    <td>{{.State}}</td>
+    <td><code title="{{.Image}}">{{id .Image}}</code>{{with .Digest}}<div class="muted small">pulled as <code title="{{.}}">sha256:{{id .}}</code></div>{{end}}</td>
+    <td>{{if not .Started.IsZero}}<span title="{{local .Started}}">{{ago .Started}}</span>{{end}}</td>
+  </tr>{{end}}</tbody>
+</table></div>{{else}}<p class="muted">No container of this service runs.</p>{{end}}
+{{$changed := 0}}{{range .Service.Mounts}}{{if gt .Changed 0}}{{$changed = 1}}{{end}}{{end}}
+{{if $changed}}<h3 class="section-title">Mounted files changed since it started</h3>
+<ul class="plain">{{range .Service.Mounts}}{{if gt .Changed 0}}<li><code>{{.Source}}</code>: {{many .Changed "file"}}</li>{{end}}{{end}}</ul>{{end}}
+{{- end}}
+
+{{define "svc-diff" -}}
+{{with .GitErr}}<p class="msg bad">What Git has could not be read: {{.}}</p>{{end}}
+{{with .Git}}
+{{if $.GitDiff}}<p class="muted small">What Git changes against the checkout, <code>{{short .From}}</code> → <code>{{short .Commit}}</code>: the part of <code>{{.File}}</code> that touches the service, and the files it mounts.</p>
+{{template "diff-files" $.GitDiff}}
+{{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
+{{else if not .Hidden}}<p class="muted">Git changes nothing in this service{{if .From}} since the checkout's <code>{{short .From}}</code>{{end}}.</p>{{end}}
+{{with .Hidden}}<p class="muted">{{many . "file"}} it mounts change{{if eq . 1}}s{{end}} too, at a path a variable picks. They are not shown: a value from an env file says where they are.</p>{{end}}
+{{end}}
+{{- end}}
+
+{{define "svc-desired" -}}
+{{with .GitErr}}<p class="msg bad">What Git has could not be read: {{.}}</p>{{end}}
+{{with .Git}}
+<p class="muted small"><code>{{.File}}</code> at <code>{{short .Commit}}</code>, as written: variables stay as <code>${...}</code>.{{if .Whole}} The service could not be cut out of it, so this is the whole file.{{end}}</p>
+{{if .Gone}}<p class="msg">Git no longer has this service. A sync with prune removes its containers.</p>
+{{else}}<pre class="code">{{.Desired}}</pre>{{end}}
+{{end}}
+{{- end}}

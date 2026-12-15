@@ -510,35 +510,6 @@ func (s *Server) appHistory(w http.ResponseWriter, r *http.Request) {
 	s.render(w, http.StatusOK, "app-history", v)
 }
 
-// syncView is the answer to a sync.
-type syncView struct {
-	Run history.Run
-	Err string
-}
-
-// appSync asks the host's agent to sync the application. The page shows
-// how it goes through its status and its history, which it reloads.
-func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
-	a := s.agent(w, r)
-	if a == nil {
-		return
-	}
-	user := "anonymous"
-	if u := auth.UserFrom(r.Context()); u != nil {
-		user = u.Name
-	}
-	var v syncView
-	run, err := a.Sync(r.Context(), r.PathValue("app"), user)
-	if err != nil {
-		v.Err = err.Error()
-	} else {
-		v.Run = run
-		s.cfg.Log.Info("sync asked", "host", a.Name, "app", run.Stack, "user", user)
-	}
-	w.Header().Set("HX-Trigger", "synced")
-	s.render(w, http.StatusOK, "app-sync", v)
-}
-
 // pauseView is the answer to a pause or to starting again.
 type pauseView struct {
 	App    string

@@ -360,3 +360,31 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
 .drawer-body { flex: 1; overflow: auto; padding: 16px 18px 48px; }
 .drawer-body .section-title:first-child, .drawer-body section > .section-title:first-child { margin-top: 0; }
 .notes-list { margin: 0; padding-left: 18px; color: var(--muted); }
+
+/* The Sync panel, Sync status, and Live, Diff and Desired of a service (U2) */
+.btn.small { padding: 4px 10px; font-size: 13px; }
+.drawer-body .bad { color: var(--error); }
+.sync-opts { margin: 14px 0; padding: 8px 14px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.sync-opts legend { padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.sync-opts label { display: block; margin: 6px 0; cursor: pointer; }
+.sync-opts label .muted { display: block; margin-left: 24px; font-size: 13px; }
+.pick-head { display: flex; align-items: baseline; justify-content: space-between; margin: 16px 0 6px; }
+.pick-head .links a { color: var(--accent); font-size: 13px; text-decoration: none; }
+.pick { list-style: none; margin: 0 0 8px; padding: 4px 0; border: 1px solid var(--line); border-radius: 12px; max-height: 260px; overflow: auto; }
+.pick label { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; }
+.pick label:hover { background: var(--panel-2); }
+.form-actions { display: flex; gap: 8px; margin-top: 18px; }
+.warn-text { color: color-mix(in srgb, var(--warn) 80%, var(--text)); font-weight: 650; }
+ul.plain { margin: 6px 0 12px; padding-left: 18px; }
+label.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+label.confirm input { padding: 5px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; }
+.steps { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; }
+.steps .step { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 8px; padding: 7px 12px; border-top: 1px solid var(--line); }
+.steps .step:first-child { border-top: 0; }
+.steps .step-err { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.steps .st-Skipped .step-label { color: var(--muted); }
+.ico.s-skip { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+.subtabs { display: flex; gap: 2px; margin: 22px 0 12px; border-bottom: 1px solid var(--line); }
+.subtabs button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 7px 10px; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 650; cursor: pointer; }
+.subtabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
+pre.code { margin: 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow-x: auto; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

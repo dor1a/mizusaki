@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func report() protocol.Report {
 					{Name: "a", Sync: status.OutOfSync, Health: status.Healthy, Why: []string{"configuration differs"},
 						Containers: []status.Container{{ID: "aaaaaaaaaaaa", Number: 1, State: "running", Sync: status.OutOfSync, Health: status.Healthy, Started: now.Add(-4 * 24 * time.Hour)}}},
 					{Name: "b", Sync: status.Synced, Health: status.Degraded, Why: []string{"its health check fails"}},
-					{Name: "c", Sync: status.Synced, Health: status.Progressing, Why: []string{"up for 3s"},
+					{Name: "c", Sync: status.Synced, Health: status.Progressing, Why: []string{"up for 3s"}, Git: []string{"its block in docker-compose.yml changes"},
 						Containers: []status.Container{{ID: "cccccccccccc", State: "running", Health: status.Progressing, Restarts: 2, Started: now.Add(-3 * time.Second)}}},
 				},
 				Orphans: []status.Orphan{{ID: "0123456789ab", Service: "former",
@@ -56,8 +57,12 @@ func report() protocol.Report {
 	}
 }
 
-// edit changes the report the fake agent sends, when a test sets it.
-var edit func(*protocol.Report)
+// edit changes the report the fake agent sends, and editPlan its dry run,
+// when a test sets them.
+var (
+	edit     func(*protocol.Report)
+	editPlan func(*protocol.Plan)
+)
 
 var fakeDiff = protocol.Diff{From: "aaaaaaaaaa", To: "bbbbbbbbbb", Text: diffText, Elsewhere: 2}
 
@@ -87,7 +92,7 @@ var (
 
 // pages serves a host that answers, up, and one that does not, down.
 func pages(t *testing.T, a *auth.Auth) http.Handler {
-	asked, paused, edit = nil, nil, nil
+	asked, paused, edit, editPlan = nil, nil, nil, nil
 	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(protocol.VersionHeader, protocol.Version)
 		switch r.Method + " " + r.URL.Path {
@@ -121,8 +126,26 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 			var req protocol.SyncRequest
 			json.NewDecoder(r.Body).Decode(&req)
 			asked = append(asked, req)
+			if req.DryRun {
+				plan := protocol.Plan{From: "aaaaaaaaaa", To: "bbbbbbbbbb", Prune: req.Prune != nil && *req.Prune, Force: req.Force, Diff: fakeDiff,
+					Commits:  []git.Commit{{ID: "ccccccccc", Subject: "feat: x", Author: "Ann"}},
+					Services: []protocol.PlanService{{Name: "a", Recreate: true, Why: []string{"its block in docker-compose.yml changes"}}, {Name: "b"}, {Name: "c", Skip: true}}}
+				if plan.Prune {
+					plan.Removes = []string{"former-1"}
+				}
+				if editPlan != nil {
+					editPlan(&plan)
+				}
+				json.NewEncoder(w).Encode(plan)
+				return
+			}
 			w.WriteHeader(http.StatusAccepted)
-			json.NewEncoder(w).Encode(history.Run{ID: "r3", Stack: "50-apps", User: req.User, Started: now, Result: history.Running})
+			json.NewEncoder(w).Encode(history.Run{ID: "r3", Stack: "50-apps", User: req.User, Started: now, Result: history.Running,
+				Steps: []history.Step{{Name: history.StepLock, State: history.StepDone, Started: now, Finished: now}}})
+		case "GET /api/v1/stacks/50-apps/services/web/git":
+			json.NewEncoder(w).Encode(protocol.ServiceGit{File: "50-apps/docker-compose.yml", Commit: "bbbbbbbbbb", From: "aaaaaaaaaa",
+				Desired: "  web:\n    image: app:${TAG}\n",
+				Diff:    "diff --git a/h/50-apps/docker-compose.yml b/h/50-apps/docker-compose.yml\n--- a/h/50-apps/docker-compose.yml\n+++ b/h/50-apps/docker-compose.yml\n@@ -1,2 +1,2 @@\n   web:\n-    image: app:1\n+    image: app:${TAG}\n"})
 		case "POST /api/v1/stacks/50-apps/pause":
 			var req protocol.PauseRequest
 			json.NewDecoder(r.Body).Decode(&req)
@@ -404,30 +427,41 @@ func TestSync(t *testing.T) {
 	h := pages(t, nil)
 	body := func(w *httptest.ResponseRecorder) string { return w.Body.String() }
 	st := body(get(h, "/apps/up/50-apps/status"))
-	if !strings.Contains(st, `hx-post="/apps/up/50-apps/sync"`) {
+	if !strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, `data-node="op"`) {
 		t.Errorf("no sync button: %s", st)
 	}
-	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, "hx-post") || !strings.Contains(st, "synced by hand only") {
+	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, "synced by hand only") {
 		t.Errorf("a manual application: %s", st)
 	}
 	if host := body(get(h, "/hosts/up")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
 		t.Errorf("host page: %s", host)
 	}
 
-	w := post(h, "/apps/up/50-apps/sync", "same-origin")
-	if w.Code != 200 || !strings.Contains(body(w), "The sync of 50-apps started") || w.Header().Get("HX-Trigger") != "synced" {
+	// A sync is asked from the Sync panel. A POST without it, or with a form
+	// that cannot be read whole, syncs nothing: what it leaves out can be
+	// what keeps it a dry run.
+	if w := post(h, "/apps/up/50-apps/sync", "same-origin"); w.Code != http.StatusBadRequest || len(asked) != 0 {
+		t.Errorf("a POST without the panel: %d, asked %+v", w.Code, asked)
+	}
+	big := "panel=1&dry_run=1&shown=a&services=a&x=" + strings.Repeat("a", 70<<10)
+	if w := postForm(h, "/apps/up/50-apps/sync", "same-origin", big); w.Code != http.StatusRequestEntityTooLarge || len(asked) != 0 {
+		t.Errorf("a form too big: %d, asked %+v", w.Code, asked)
+	}
+	form := "panel=1&shown=a&shown=b&shown=c&services=a&services=b&services=c"
+	w := postForm(h, "/apps/up/50-apps/sync", "same-origin", form)
+	if w.Code != 200 || !strings.Contains(body(w), "Sync status") || w.Header().Get("HX-Trigger") != "synced" {
 		t.Errorf("sync: %d %v %s", w.Code, w.Header(), body(w))
 	}
-	if len(asked) != 1 || asked[0].User != "anonymous" {
+	if len(asked) != 1 || asked[0].User != "anonymous" || asked[0].Services != nil {
 		t.Errorf("the agent was asked %+v", asked)
 	}
-	if w := post(h, "/apps/up/50-apps/sync", "cross-site"); w.Code != http.StatusForbidden || len(asked) != 1 {
+	if w := postForm(h, "/apps/up/50-apps/sync", "cross-site", form); w.Code != http.StatusForbidden || len(asked) != 1 {
 		t.Errorf("a POST from another site: %d, asked %d times", w.Code, len(asked))
 	}
-	if w := post(h, "/apps/up/60-new/sync", "same-origin"); !strings.Contains(body(w), "The sync did not start: a sync of 50-apps is running on this host") {
+	if w := postForm(h, "/apps/up/60-new/sync", "same-origin", "panel=1"); !strings.Contains(body(w), "The sync did not start: a sync of 50-apps is running on this host") {
 		t.Errorf("refused: %s", body(w))
 	}
-	if w := post(h, "/apps/down/50-apps/sync", "same-origin"); !strings.Contains(body(w), "The sync did not start: the agent cannot be reached") {
+	if w := postForm(h, "/apps/down/50-apps/sync", "same-origin", form); !strings.Contains(body(w), "cannot be reached") {
 		t.Errorf("a host that is down: %s", body(w))
 	}
 
@@ -536,4 +570,126 @@ func TestReview2(t *testing.T) {
 	if p := get(h, "/apps/up/50-apps/node?key=ctr/web/0123456789ab").Body.String(); !strings.Contains(p, "app:${TAG}") || !strings.Contains(p, "../deploy/${TOKEN}") {
 		t.Errorf("14: %s", p)
 	}
+}
+
+// The Sync panel takes options (R45), runs a dry run (R47), asks to confirm
+// prune and force, and opens Sync status once the sync started (R46).
+func TestSyncPanel(t *testing.T) {
+	h := pages(t, nil)
+	body := func(w *httptest.ResponseRecorder) string { return w.Body.String() }
+	has := func(what, text string, want ...string) {
+		t.Helper()
+		for _, s := range want {
+			if !strings.Contains(text, s) {
+				t.Errorf("%s has no %q: %s", what, s, text)
+			}
+		}
+	}
+	all := "panel=1&shown=a&shown=b&shown=c&services=a&services=b&services=c"
+
+	panel := body(get(h, "/apps/up/50-apps/node?key=sync"))
+	has("panel", panel, "Synchronizing up/50-apps from main in Git", `name="prune" value="1" checked`, `value="a" data-out="1" checked`, `value="b" checked`,
+		`name="shown" value="c"`, `name="commit" value="`,
+		`value="c" data-out="1" checked`, "changes in Git", `data-pick="out"`, `data-poll="0"`, `name="dry_run"`, `name="force"`)
+	one := body(get(h, "/apps/up/50-apps/node?key=sync/a"))
+	has("panel for a", one, `value="a" data-out="1" checked`, "Only the chosen services are synced.")
+	if strings.Contains(one, `value="b" checked`) {
+		t.Errorf("b is ticked in the panel for a: %s", one)
+	}
+	if manual := body(get(h, "/apps/up/10-edge/node?key=sync")); !strings.Contains(manual, "synced by hand only") || strings.Contains(manual, "<form") {
+		t.Errorf("the panel of a manual application: %s", manual)
+	}
+
+	if w := postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&prune=1"); !strings.Contains(body(w), "Choose at least one service.") || len(asked) != 0 {
+		t.Errorf("no service: %s, asked %+v", body(w), asked)
+	}
+	if w := postForm(h, "/apps/up/50-apps/sync", "cross-site", all); w.Code != http.StatusForbidden || len(asked) != 0 {
+		t.Errorf("a POST from another site: %d", w.Code)
+	}
+
+	dry := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&dry_run=1"))
+	has("dry run", dry, "Dry run", "Nothing was changed.", "<b>recreate it</b>", "leave it: not chosen", "Prune removes", "former-1", "feat: x", "h/50-apps/x",
+		"2 more files changed too", `<input type="hidden" name="prune" value="1">`, `<input type="hidden" name="commit" value="bbbbbbbbbb">`, `name="shown" value="b"`)
+	if r := asked[len(asked)-1]; !r.DryRun || r.Prune == nil || !*r.Prune || r.Services != nil || r.User != "anonymous" {
+		t.Errorf("dry run asked %+v", r)
+	}
+
+	n := len(asked)
+	confirm := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1"))
+	has("prune to confirm", confirm, "Prune 1 container?", "former-1", `name="confirm"`)
+	if len(asked) != n+1 || !asked[n].DryRun {
+		t.Errorf("confirming prune asked %+v", asked[n:])
+	}
+	if wrong := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=yes")); !strings.Contains(wrong, "Type prune to remove them.") {
+		t.Errorf("a wrong word: %s", wrong)
+	}
+	w := postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1&confirm=prune")
+	has("started", body(w), "Sync status", "Take the host&#39;s lock", `data-poll="1000"`)
+	if !strings.Contains(w.Header().Get("HX-Trigger-After-Swap"), `"mizusaki-open": "op"`) || w.Header().Get("HX-Trigger") != "synced" {
+		t.Errorf("HX-Trigger %q, after the swap %q", w.Header().Get("HX-Trigger"), w.Header().Get("HX-Trigger-After-Swap"))
+	}
+	if r := asked[len(asked)-1]; r.DryRun || r.Prune == nil || !*r.Prune || r.Force || r.Services != nil {
+		t.Errorf("sync asked %+v", r)
+	}
+
+	n = len(asked)
+	if force := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&services=a")); !strings.Contains(force, "Synchronize with force?") || len(asked) != n {
+		t.Errorf("force to confirm: %s, asked %+v", force, asked[n:])
+	}
+	postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&forced=1&services=a")
+	if r := asked[len(asked)-1]; !r.Force || r.Prune == nil || *r.Prune || !slices.Equal(r.Services, []string{"a"}) {
+		t.Errorf("forced sync of a asked %+v", r)
+	}
+	// What the panel showed decides what all is, not the status of now: with
+	// no service in it, a sync of a is still a sync of a alone.
+	edit = func(r *protocol.Report) {
+		for i := range r.Stacks {
+			if r.Stacks[i].Name == "50-apps" {
+				r.Stacks[i].Services = nil
+			}
+		}
+	}
+	postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&forced=1&shown=a&shown=b&shown=c&services=a&commit=bbbbbbbbbb")
+	if r := asked[len(asked)-1]; !r.Force || !slices.Equal(r.Services, []string{"a"}) || r.Commit != "bbbbbbbbbb" {
+		t.Errorf("forced sync of a, with no service in the status, asked %+v", r)
+	}
+	edit = nil
+
+	// When the services in Git cannot be cut out, prune asks to confirm
+	// even with nothing it is known to remove.
+	editPlan = func(p *protocol.Plan) { p.Removes, p.Unsure = nil, true }
+	n = len(asked)
+	unsure := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&prune=1"))
+	has("prune, unsure", unsure, "Prune?", "which more containers prune removes is not known", `name="confirm"`)
+	if len(asked) != n+1 || !asked[n].DryRun {
+		t.Errorf("prune, unsure, asked %+v", asked[n:])
+	}
+	editPlan = nil
+
+	// Git moved since the panel showed its commit: the question to confirm
+	// says so, and goes by the new one.
+	editPlan = func(p *protocol.Plan) { p.To, p.Removes = "cccccccccc", nil }
+	moved := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&force=1&prune=1&shown=a&shown=b&shown=c&services=a&commit=bbbbbbbbbb"))
+	has("Git moved", moved, "Synchronize with force?", "Git has <code>ccccccc</code> now, not <code>bbbbbbb</code>", `name="commit" value="cccccccccc"`)
+	// Commits that leave the application as it was are not said to change
+	// nothing.
+	editPlan = func(p *protocol.Plan) { p.Commits, p.Behind = nil, 2 }
+	none := body(postForm(h, "/apps/up/50-apps/sync", "same-origin", all+"&dry_run=1"))
+	has("commits that add up to nothing", none, "Together they leave the files of 50-apps as they are")
+	editPlan = nil
+
+	op := body(get(h, "/apps/up/50-apps/node?key=op"))
+	has("Sync status", op, "Sync status", "Failed", "This sync ran before mizusaki kept the steps of a sync.", `data-poll="10000"`)
+	edit = func(r *protocol.Report) {
+		r.Syncing = &history.Run{ID: "r4", Stack: "50-apps", User: "Ann", Started: now.Add(-3 * time.Second), Result: history.Running,
+			Options: history.Options{Prune: true, Services: []string{"a"}},
+			Steps: []history.Step{{Name: history.StepLock, State: history.StepDone, Started: now.Add(-3 * time.Second), Finished: now.Add(-3 * time.Second)},
+				{Name: history.StepFetch, State: history.StepRunning, Started: now.Add(-2 * time.Second)}}}
+	}
+	running := body(get(h, "/apps/up/50-apps/node?key=op"))
+	has("Sync status while it runs", running, `data-poll="1000"`, "Fetch from Git", "Take the host&#39;s lock", "prune, a")
+
+	svc := body(get(h, "/apps/up/50-apps/node?key=svc/web"))
+	has("a service's tabs", svc, `data-subtab="Live"`, `data-subpane="Desired" hidden`, "image: app:${TAG}", `<span class="del">-    image: app:1`, "<code>h/50-apps/docker-compose.yml</code>",
+		"<code>50-apps/docker-compose.yml</code> at <code>bbbbbbb</code>", "web-2", "not known")
 }

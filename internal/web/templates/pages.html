@@ -223,8 +223,9 @@
 <div class="actions toolbar">
   {{if .Stack.Manual}}<span class="muted small">This application is synced by hand only (.cd/mizusaki.json).</span>
   {{else if .Report.Syncing}}<span class="chip busy">{{if eq .Report.Syncing.Stack .Stack.Name}}Syncing, asked by {{.Report.Syncing.User}}{{else}}{{.Host}} is syncing {{.Report.Syncing.Stack}}{{end}}</span>
-  {{else if not .Report.Settings}}<button type="button" class="btn primary" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/sync" hx-target="#sync-msg" hx-disabled-elt="this" hx-confirm="Sync {{.Stack.Name}} on {{.Host}}? The host's checkout moves to the commit Git has, and the application's containers that differ are made again."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>Sync</button>
+  {{else if not .Report.Settings}}<button type="button" class="btn primary" data-node="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>Sync</button>
   {{end}}
+  {{if or .Stack.Last .Syncing}}<button type="button" class="btn" data-node="op"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14M5 12h9M5 17.5h11"/></svg>Sync status</button>{{end}}
   {{if and .Stack.Auto (not .Stack.Manual)}}
   {{if .Stack.Paused}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-target="#pause-msg" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>Start automatic sync</button>
   {{else}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="Pause the automatic sync of {{.Stack.Name}} on {{.Host}}? It stays paused until someone starts it again, and Sync still works."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>Pause automatic sync</button>
@@ -281,12 +282,18 @@
 {{- end}}
 
 {{define "node" -}}
+{{if eq .Kind "sync"}}{{template "sync-panel" .}}
+{{- else if eq .Kind "op"}}{{template "op-panel" .}}
+{{- else if eq .Kind "plan"}}{{template "plan-panel" .}}
+{{- else if eq .Kind "confirm"}}{{template "confirm-panel" .}}
+{{- else}}
 <div class="drawer-head">
   <div class="head-text">
     <div class="kindlabel">{{if eq .Kind "app"}}Application{{else if eq .Kind "svc"}}Service{{else if eq .Kind "ctr"}}Container of {{.Service.Name}}{{else if eq .Kind "orphan"}}Container of no service{{else if eq .Kind "file"}}{{if and .Mount .Mount.Dir}}Directory{{else}}File{{end}} mounted by {{.Service.Name}}{{end}}</div>
     <h2>{{if .Name}}{{.Name}}{{else}}{{.Key}}{{end}}</h2>
   </div>
-  <button type="button" class="icon-btn" data-act="close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  {{if and (eq .Kind "svc") .SvcStatus (not .Stack.Manual) (not .Report.Settings)}}<button type="button" class="btn small" data-node="sync/{{.Name}}">Sync</button>{{end}}
+  {{template "close-btn"}}
 </div>
 {{if .Err}}<div class="drawer-body"><p class="msg bad">{{.Err}}</p></div>{{else}}
 {{$tabs := .Tabs}}{{if gt (len $tabs) 1}}<div class="drawer-tabs" role="tablist">{{range $i, $t := $tabs}}<button type="button" role="tab" data-tab="{{$t}}"{{if eq $i 0}} class="on"{{end}}>{{$t}}{{if and (eq $t "Events") $.Events}} <span class="badge">{{len $.Events}}</span>{{end}}</button>{{end}}</div>{{end}}
@@ -305,6 +312,14 @@
   {{template "wiring" .Service}}
   <h3 class="section-title">Containers</h3>
   {{range .Service.Containers}}<div class="card container">{{template "ctr-facts" .}}</div>{{else}}<div class="card empty">No container of this service is on the host.</div>{{end}}
+  <div class="subtabs" role="tablist" aria-label="What runs and what Git has">
+    <button type="button" role="tab" data-subtab="Live" class="on">Live</button>
+    <button type="button" role="tab" data-subtab="Diff">Diff{{if .GitDiff}} <span class="badge warn">{{many (len .GitDiff) "file"}}</span>{{end}}</button>
+    <button type="button" role="tab" data-subtab="Desired">Desired</button>
+  </div>
+  <div data-subpane="Live">{{template "svc-live" .}}</div>
+  <div data-subpane="Diff" hidden>{{template "svc-diff" .}}</div>
+  <div data-subpane="Desired" hidden>{{template "svc-desired" .}}</div>
 {{else if eq .Kind "ctr"}}
   <p class="muted small">A container of the service <a href="?node=svc/{{.Service.Name}}" data-node="svc/{{.Service.Name}}">{{.Service.Name}}</a>.</p>
   {{with .Container}}{{template "ctr-facts" .}}{{end}}
@@ -338,7 +353,10 @@
 {{end}}
 </div>
 {{end}}
+{{end}}
 {{- end}}
+
+{{define "close-btn"}}<button type="button" class="icon-btn" data-act="close" title="Close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>{{end}}
 
 {{define "service" -}}
 {{template "top" .}}
@@ -406,21 +424,10 @@
 {{define "app-diff" -}}
 <div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff?have={{.Key}}" hx-trigger="every 10s" hx-swap="outerHTML" hx-sync="this:drop">
 {{with .Err}}<p class="msg bad">{{.}}</p>{{end}}
-{{range .Files}}
-<section class="diff">
-  <div class="diff-head"><code>{{.Name}}</code>{{with .What}} <span class="tag">{{.}}</span>{{end}}</div>
-  {{if .Lines}}<pre>{{range .Lines}}<span class="{{.Kind}}">{{.Text}}
-</span>{{end}}</pre>{{end}}
-</section>
-{{end}}
+{{template "diff-files" .Files}}
 {{if .Cut}}<p class="muted">The diff goes on. It is too long to show here.</p>{{end}}
 {{with .Elsewhere}}<p class="muted">{{many . "more file"}} changed too. They are not shown: a value from an env file can say where they are.</p>{{end}}
 </div>
-{{- end}}
-
-{{define "app-sync" -}}
-{{if .Err}}<p class="msg bad">The sync did not start: {{.Err}}</p>
-{{else}}<p class="msg">The sync of {{.Run.Stack}} started. Its progress shows below.</p>{{end}}
 {{- end}}
 
 {{define "app-pause" -}}

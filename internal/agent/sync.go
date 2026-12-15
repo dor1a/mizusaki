@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/history"
@@ -88,6 +89,11 @@ func (a *Agent) check(ctx context.Context, r protocol.Report, stack string) erro
 		case src.Base != r.Checkout.Commit:
 			return fmt.Errorf("the checkout has commits that %s in Git does not have; push or drop them first", src.Branch)
 		}
+		if src.Behind > 0 {
+			if err := a.untracked(ctx, src.Base, src.Commit); err != nil {
+				return err
+			}
+		}
 	}
 	var commit string
 	if r.Source != nil {
@@ -97,6 +103,47 @@ func (a *Agent) check(ctx context.Context, r protocol.Report, stack string) erro
 		return err
 	}
 	return a.owned(ctx)
+}
+
+// untracked says when the checkout has files Git does not track where the
+// commits from one commit to tip add some: bringing it up to Git would stop
+// there.
+func (a *Agent) untracked(ctx context.Context, from, tip string) error {
+	added, err := a.source.Added(ctx, from, tip)
+	if err != nil {
+		return err
+	}
+	in, err := a.repo.Untracked(ctx, added)
+	if err != nil {
+		return err
+	}
+	switch len(in) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("the checkout has %s, which Git does not track and the commits in Git add; move it away first", in[0])
+	default:
+		return fmt.Errorf("the checkout has %d files that Git does not track and the commits in Git add, %s among them; move them away first", len(in), in[0])
+	}
+}
+
+// locked says when the host's sync lock is taken, by a sync or by a command
+// one left running. It looks without taking the lock.
+func (a *Agent) locked() error {
+	f, err := os.Open(filepath.Join(a.history.Dir, "sync.lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return errLocked
+		}
+		return err
+	}
+	return nil
 }
 
 // owned checks that the agent runs as the user who owns the checkout (R33),
@@ -144,126 +191,260 @@ func (a *Agent) unchanged(ctx context.Context, branch, commit string) error {
 	return a.owned(ctx)
 }
 
-// deploy runs a sync that check let through and fills in how it went. What
-// failed commands wrote to stderr stays out of the history (R30).
-func (a *Agent) deploy(ctx context.Context, run *history.Run, fetch func(context.Context) error) {
-	err := a.sync(ctx, run, fetch)
-	run.Finished = a.now().UTC()
+// deploy runs a sync that check let through, as req asks (R45), and fills in
+// how it went. publish, when set, is handed a copy of the sync each time a
+// step begins or ends (R46). What failed commands wrote to stderr stays out
+// of the history (R30).
+func (a *Agent) deploy(ctx context.Context, run *history.Run, req protocol.SyncRequest, fetch func(context.Context) error, publish func(history.Run)) {
+	p := &progress{run: run, now: a.now, publish: publish}
+	result, err := a.sync(ctx, run, req, fetch, p)
+	// The result is noted with the end, once every step ended: until then
+	// the sync is Running.
+	run.Finished, run.Result = a.now().UTC(), result
 	if err != nil {
 		run.Result, run.Err = history.Failed, quiet(err)
 	}
 	if ctx.Err() != nil && err != nil {
 		run.Err = "the sync did not finish in time: " + run.Err
 	}
+	if err != nil {
+		run.Stop(run.Finished, run.Err)
+	}
 }
 
 // quiet is the message of err without what commands wrote to stderr.
 func quiet(err error) string { return run.Quiet(err) }
 
-func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.Context) error) error {
+// progress keeps the steps of a sync as it takes them (R46).
+type progress struct {
+	run     *history.Run
+	now     func() time.Time
+	publish func(history.Run)
+}
+
+func (p *progress) show() {
+	if p.publish != nil {
+		p.publish(p.run.Clone())
+	}
+}
+
+// begin starts the step name.
+func (p *progress) begin(name string) {
+	p.run.Steps = append(p.run.Steps, history.Step{Name: name, State: history.StepRunning, Started: p.now().UTC()})
+	p.show()
+}
+
+// end ends the step that runs, as Failed when err is set, and returns err.
+func (p *progress) end(err error) error {
+	if n := len(p.run.Steps); n > 0 && p.run.Steps[n-1].State == history.StepRunning {
+		s := &p.run.Steps[n-1]
+		s.Finished = p.now().UTC()
+		s.State = history.StepDone
+		if err != nil {
+			s.State, s.Err = history.StepFailed, quiet(err)
+		}
+	}
+	p.show()
+	return err
+}
+
+// skip notes steps the sync had no need of.
+func (p *progress) skip(names ...string) {
+	for _, name := range names {
+		p.run.Steps = append(p.run.Steps, history.Step{Name: name, State: history.StepSkipped})
+	}
+	p.show()
+}
+
+func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncRequest, fetch func(context.Context) error, p *progress) (history.Result, error) {
 	c, err := a.repo.Checkout(ctx)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("reading the checkout before the first step: %w", err)
 	}
 	run.From, run.To = c.Commit, c.Commit
-	var prune bool
+	run.Options.Force, run.Options.Services = req.Force, slices.Clone(req.Services)
+	// kept is what is noted of the services left alone, from before the
+	// checkout is brought up to Git.
+	var kept map[string]history.Service
+	// Prune goes by the stack's setting (R39) unless the sync asks (R45).
+	pruneBy := func(setting bool) bool {
+		if req.Prune != nil {
+			return *req.Prune
+		}
+		return setting
+	}
 	if a.source == nil {
 		run.Target = c.Commit
+		if err := asked(req, c.Commit); err != nil {
+			return "", err
+		}
+		p.skip(history.StepFetch)
+		p.begin(history.StepSettings)
 		settings, err := a.settings(ctx, "")
 		if err != nil {
-			return fmt.Errorf("the settings cannot be read, so no stack is synced until they are fixed: %w", err)
+			return "", p.end(fmt.Errorf("the settings cannot be read, so no stack is synced until they are fixed: %w", err))
 		}
-		prune = settings.IsPrune(c.Prefix, run.Stack)
+		run.Options.Prune = pruneBy(settings.IsPrune(c.Prefix, run.Stack))
+		p.end(nil)
+		p.skip(history.StepCheckout, history.StepFastForward)
 	} else {
+		p.begin(history.StepFetch)
 		if err := fetch(ctx); err != nil {
-			return fmt.Errorf("fetching from Git: %w", err)
+			return "", p.end(fmt.Errorf("fetching from Git: %w", err))
 		}
 		tip, err := a.source.Tip(ctx)
 		if err != nil {
-			return err
+			return "", p.end(err)
+		}
+		if err := asked(req, tip); err != nil {
+			// It counts against the commit asked for: the one in Git now
+			// was not tried, and syncs on its own as any new one does (R37).
+			run.Target = req.Commit
+			return "", p.end(err)
 		}
 		run.Target = tip
+		p.end(nil)
 		// check went by the settings fetched before; the commits just fetched
 		// can make the stack manual only (R32) or break them.
+		p.begin(history.StepSettings)
 		settings, err := a.settings(ctx, tip)
 		if err != nil {
-			return fmt.Errorf("the settings in Git cannot be read, so no stack is synced until they are fixed: %w", err)
+			return "", p.end(fmt.Errorf("the settings in Git cannot be read, so no stack is synced until they are fixed: %w", err))
 		}
 		if settings.IsManual(c.Prefix, run.Stack) {
-			return fmt.Errorf("%s is synced by hand only (%s)", run.Stack, SettingsFile)
+			return "", p.end(fmt.Errorf("%s is synced by hand only (%s)", run.Stack, SettingsFile))
 		}
 		if run.Auto && !settings.IsAuto(c.Prefix, run.Stack) {
-			return fmt.Errorf("%s is no longer synced on its own (%s)", run.Stack, SettingsFile)
+			return "", p.end(fmt.Errorf("%s is no longer synced on its own (%s)", run.Stack, SettingsFile))
 		}
-		prune = settings.IsPrune(c.Prefix, run.Stack)
+		run.Options.Prune = pruneBy(settings.IsPrune(c.Prefix, run.Stack))
+		p.end(nil)
 		// The commit the sync is for is noted before anything is written, so a
 		// sync cut short counts against it (R37).
 		if err := a.history.Put(*run); err != nil {
-			return err
+			return "", err
 		}
+		p.begin(history.StepCheckout)
 		if tip != c.Commit {
 			if !a.source.Contains(ctx, tip, c.Commit) {
-				return fmt.Errorf("the checkout has commits that %s in Git does not have", a.source.Branch)
+				return "", p.end(fmt.Errorf("the checkout has commits that %s in Git does not have", a.source.Branch))
+			}
+			// Nothing is written when Git no longer has the stack, or a
+			// service chosen.
+			if err := a.gitRefuses(ctx, c.Prefix, run.Stack, c.Commit, tip, req.Services); err != nil {
+				return "", p.end(err)
+			}
+			if len(req.Services) > 0 {
+				if kept, err = a.unrecorded(ctx, run.Stack, req.Services); err != nil {
+					return "", p.end(err)
+				}
 			}
 			if err := a.repo.Bring(ctx, a.source.CopyDir(), a.source.Branch, tip); err != nil {
-				return fmt.Errorf("bringing the checkout up to Git: %w", err)
+				return "", p.end(fmt.Errorf("bringing the checkout up to Git: %w", err))
 			}
 		}
 		// A person can work in the checkout while the agent fetches, so what
 		// check found has to hold just before the checkout is written.
 		if err := a.unchanged(ctx, a.source.Branch, c.Commit); err != nil {
-			return err
+			return "", p.end(err)
 		}
+		p.end(nil)
 		if tip != c.Commit {
+			p.begin(history.StepFastForward)
 			if err := a.repo.FastForward(ctx, a.source.Branch, tip, a.source.URL); err != nil {
-				return fmt.Errorf("bringing the checkout up to Git: %w; `git pull` in %s on the host says why", err, a.dir)
+				return "", p.end(fmt.Errorf("bringing the checkout up to Git: %w; `git pull` in %s on the host says why", err, a.dir))
 			}
 			run.To = tip
+			p.end(nil)
+		} else {
+			p.skip(history.StepFastForward)
 		}
 	}
+	prune := run.Options.Prune
+	p.begin(history.StepEnv)
 	stacks, err := a.compose.Stacks()
 	if err != nil {
-		return err
+		return "", p.end(err)
 	}
 	if !slices.Contains(stacks, run.Stack) {
-		return fmt.Errorf("Git has no %s/%s any more", strings.TrimSuffix(c.Prefix, "/"), run.Stack)
+		return "", p.end(fmt.Errorf("Git has no %s any more", c.Prefix+run.Stack))
 	}
 	// The commits brought in can list more keys in the example (R41).
 	if err := a.checkEnv(ctx, "", c.Prefix, run.Stack); err != nil {
-		return err
+		return "", p.end(err)
 	}
-	st, p, err := a.one(ctx, run.Stack)
+	st, proj, err := a.one(ctx, run.Stack)
 	if err != nil {
-		return err
+		return "", p.end(err)
 	}
-	before, err := a.containerIDs(ctx, p.Name)
+	// A chosen service can be gone from the files the checkout just got,
+	// when Git's file could not be cut into services before.
+	for _, name := range req.Services {
+		if !slices.ContainsFunc(proj.Services, func(s compose.Service) bool { return s.Name == name }) {
+			return "", p.end(fmt.Errorf("Git has no service %s in %s any more", name, run.Stack))
+		}
+	}
+	before, err := a.containerIDs(ctx, proj.Name)
 	if err != nil {
-		return err
+		return "", p.end(err)
 	}
+	p.end(nil)
+	chosen := func(name string) bool { return len(req.Services) == 0 || slices.Contains(req.Services, name) }
 	// With prune on (R39), containers of services gone from Git are reason
-	// enough to bring the stack up.
-	if st.Sync == status.Synced && !(prune && len(st.Orphans) > 0) {
-		run.Result = history.Unchanged
-		return a.record(ctx, run, p, before)
+	// enough to bring the stack up, and Force is reason enough alone.
+	needed := req.Force || prune && len(st.Orphans) > 0
+	if len(req.Services) == 0 {
+		needed = needed || st.Sync != status.Synced
 	}
-	project := p.Name
+	for _, s := range st.Services {
+		needed = needed || chosen(s.Name) && s.Sync != status.Synced
+	}
+	if !needed {
+		run.Done = doneOf(proj.Services, before, before, chosen)
+		p.skip(history.StepUp, history.StepMounts)
+		p.begin(history.StepRecord)
+		if err := p.end(a.record(ctx, run, proj, before, req.Services, kept)); err != nil {
+			return "", err
+		}
+		return history.Unchanged, nil
+	}
+	project := proj.Name
 	var upArgs []string
 	if prune {
-		upArgs = []string{"--remove-orphans"}
+		upArgs = append(upArgs, "--remove-orphans")
 	}
-	err = a.up(ctx, run.Stack, upArgs...)
+	if req.Force {
+		upArgs = append(upArgs, "--force-recreate")
+	}
+	if len(req.Services) > 0 {
+		// Compose would bring up what they depend on as well, recreating
+		// what changed (R45).
+		upArgs = append(append(upArgs, "--no-deps"), req.Services...)
+	}
+	p.begin(history.StepUp)
+	err = p.end(a.up(ctx, run.Stack, upArgs...))
 	if err == nil {
 		// Compose does not see what changed in a mounted file, so the services
-		// that are OutOfSync for that alone are made again.
-		if st, p, err = a.one(ctx, run.Stack); err == nil {
+		// that are OutOfSync for that alone are made again. Force made them
+		// all again already.
+		if req.Force {
+			p.skip(history.StepMounts)
+		} else if now, again, oneErr := a.one(ctx, run.Stack); oneErr != nil {
+			p.begin(history.StepMounts)
+			err = p.end(oneErr)
+		} else {
+			st, proj = now, again
 			var mounts []string
 			for _, s := range st.Services {
-				if s.Mounts {
+				if s.Mounts && chosen(s.Name) {
 					mounts = append(mounts, s.Name)
 				}
 			}
 			if len(mounts) > 0 {
-				err = a.up(ctx, run.Stack, slices.Concat([]string{"--force-recreate", "--no-deps"}, mounts)...)
+				p.begin(history.StepMounts)
+				err = p.end(a.up(ctx, run.Stack, slices.Concat([]string{"--force-recreate", "--no-deps"}, mounts)...))
+			} else {
+				p.skip(history.StepMounts)
 			}
 		}
 	}
@@ -276,25 +457,109 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, fetch func(context.C
 				run.Recreated = append(run.Recreated, name)
 			}
 		}
+		run.Done = doneOf(proj.Services, before, after, chosen)
+		p.show()
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if idErr != nil {
-		return idErr
+		return "", idErr
 	}
-	run.Result = history.Succeeded
-	if err := a.record(ctx, run, p, after); err != nil {
-		return err
+	p.begin(history.StepRecord)
+	if err := a.record(ctx, run, proj, after, req.Services, kept); err != nil {
+		return "", p.end(err)
 	}
 	// What is running now has to be what Git has, or syncing again on its own
-	// would only do the same (R37).
+	// would only do the same (R37). A sync of some services does not count:
+	// it left the others as they were on purpose, and the automatic sync goes
+	// on with them, judged as a sync of all.
 	final, _, err := a.one(ctx, run.Stack)
 	if err != nil {
-		return err
+		return "", p.end(err)
 	}
-	run.Unsettled = final.Sync != status.Synced || (prune && len(final.Orphans) > 0)
-	return nil
+	if len(req.Services) == 0 {
+		run.Unsettled = prune && len(final.Orphans) > 0 || final.Sync != status.Synced
+	}
+	p.end(nil)
+	return history.Succeeded, nil
+}
+
+// asked says why a sync asked for the commit req.Commit cannot be one of
+// tip, which Git has now: what was looked at is not what would be synced.
+func asked(req protocol.SyncRequest, tip string) error {
+	if req.Commit == "" || req.Commit == tip {
+		return nil
+	}
+	return fmt.Errorf("Git has %s now, not %s that the sync was asked for; nothing was changed, so look at it again", short12(tip), short12(req.Commit))
+}
+
+// unrecorded notes the files mounted into the services a sync of only some
+// leaves alone, before the checkout is brought up to Git: for each that had
+// nothing noted and runs with the files it has. The record then tells when
+// the commits brought in change what they mount, which the times of the
+// files cannot when one is removed.
+func (a *Agent) unrecorded(ctx context.Context, stack string, chosen []string) (map[string]history.Service, error) {
+	d, err := a.history.Deployed(stack)
+	if err != nil {
+		return nil, err
+	}
+	st, proj, err := a.one(ctx, stack)
+	if err != nil {
+		// Nothing can be noted; the steps after say why the files cannot be
+		// read.
+		return nil, nil
+	}
+	out := map[string]history.Service{}
+	for _, svc := range proj.Services {
+		if slices.Contains(chosen, svc.Name) {
+			continue
+		}
+		if d != nil {
+			if _, ok := d.Services[svc.Name]; ok {
+				continue
+			}
+		}
+		if i := slices.IndexFunc(st.Services, func(s status.Service) bool { return s.Name == svc.Name }); i < 0 || st.Services[i].Mounts {
+			continue
+		}
+		files, err := a.mounted(ctx, stack, svc)
+		if err != nil {
+			return nil, err
+		}
+		rec := history.Service{Files: map[string]string{}}
+		for f, m := range files {
+			if m.sum != missing {
+				rec.Files[f] = m.sum
+			}
+		}
+		out[svc.Name] = rec
+	}
+	return out, nil
+}
+
+// doneOf is what a sync did to each service: those of the files in the
+// order of their names, then those gone from them whose containers went.
+func doneOf(services []compose.Service, before, after map[string][]string, chosen func(string) bool) []history.Done {
+	var out []history.Done
+	names := map[string]bool{}
+	for _, s := range slices.SortedFunc(slices.Values(services), func(x, y compose.Service) int { return strings.Compare(x.Name, y.Name) }) {
+		names[s.Name] = true
+		action := history.Left
+		switch {
+		case !chosen(s.Name):
+			action = history.NotChosen
+		case !slices.Equal(before[s.Name], after[s.Name]):
+			action = history.Recreated
+		}
+		out = append(out, history.Done{Service: s.Name, Action: action})
+	}
+	for _, name := range slices.Sorted(maps.Keys(before)) {
+		if !names[name] && len(after[name]) == 0 {
+			out = append(out, history.Done{Service: name, Action: history.Removed})
+		}
+	}
+	return out
 }
 
 // containerIDs are the IDs of a project's containers by their service, each
@@ -317,10 +582,32 @@ func (a *Agent) containerIDs(ctx context.Context, project string) (map[string][]
 }
 
 // record notes what the sync left running (R31): the containers of each
-// service and what the files mounted into it hold.
-func (a *Agent) record(ctx context.Context, run *history.Run, p compose.Project, ids map[string][]string) error {
+// service and what the files mounted into it hold. A sync of only some
+// services keeps what was noted of the others, since they still run on it,
+// and of one that had nothing noted what kept has of it from before.
+func (a *Agent) record(ctx context.Context, run *history.Run, p compose.Project, ids map[string][]string, only []string, kept map[string]history.Service) error {
 	d := history.Deployed{Commit: run.To, At: a.now().UTC(), Services: map[string]history.Service{}}
+	var before *history.Deployed
+	if len(only) > 0 {
+		var err error
+		if before, err = a.history.Deployed(run.Stack); err != nil {
+			return err
+		}
+	}
 	for _, s := range p.Services {
+		if len(only) > 0 && !slices.Contains(only, s.Name) {
+			if before != nil {
+				if rec, ok := before.Services[s.Name]; ok {
+					d.Services[s.Name] = rec
+					continue
+				}
+			}
+			if rec, ok := kept[s.Name]; ok {
+				rec.Containers = ids[s.Name]
+				d.Services[s.Name] = rec
+			}
+			continue
+		}
 		files, err := a.mounted(ctx, run.Stack, s)
 		if err != nil {
 			return err

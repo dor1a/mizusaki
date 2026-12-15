@@ -69,11 +69,29 @@ func (a *Agent) Diff(ctx context.Context, stack string) (protocol.Diff, error) {
 	return d, a.get(ctx, stackPath(protocol.PathDiff, stack), &d)
 }
 
-// Sync asks the agent to sync a stack for user. It answers once the sync has
-// started, with the run it started, or with why it did not start one.
-func (a *Agent) Sync(ctx context.Context, stack, user string) (history.Run, error) {
+// Sync asks the agent to sync a stack as req asks (R45). It answers once the
+// sync has started, with the run it started, or with why it did not start
+// one.
+func (a *Agent) Sync(ctx context.Context, stack string, req protocol.SyncRequest) (history.Run, error) {
 	var r history.Run
-	return r, a.call(ctx, http.MethodPost, stackPath(protocol.PathSync, stack), protocol.SyncRequest{User: user}, &r)
+	req.DryRun = false
+	return r, a.call(ctx, http.MethodPost, stackPath(protocol.PathSync, stack), req, &r)
+}
+
+// Plan asks the agent what a sync of a stack as req asks would do, changing
+// nothing (R47).
+func (a *Agent) Plan(ctx context.Context, stack string, req protocol.SyncRequest) (protocol.Plan, error) {
+	var p protocol.Plan
+	req.DryRun = true
+	return p, a.call(ctx, http.MethodPost, stackPath(protocol.PathSync, stack), req, &p)
+}
+
+// ServiceGit asks what Git has for one service of a stack (R48).
+// ErrNoStack also stands for a service neither the checkout nor Git has.
+func (a *Agent) ServiceGit(ctx context.Context, stack, service string) (protocol.ServiceGit, error) {
+	var g protocol.ServiceGit
+	path := strings.Replace(stackPath(protocol.PathServiceGit, stack), "{service}", url.PathEscape(service), 1)
+	return g, a.get(ctx, path, &g)
 }
 
 // Pause asks the agent to pause the automatic sync of a stack for user, or to

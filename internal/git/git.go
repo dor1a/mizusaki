@@ -201,6 +201,31 @@ func (r *Repo) Tracked(ctx context.Context, path string) ([]string, error) {
 	return fields(out), nil
 }
 
+// Untracked are those of paths, from the top of the repository, that are
+// files Git does not track and does not ignore. Bringing the checkout up to
+// a commit that adds one of them stops there; one Git ignores is written
+// over.
+func (r *Repo) Untracked(ctx context.Context, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	// The paths are literal (GIT_LITERAL_PATHSPECS), so they are read from
+	// the top.
+	top, err := r.Top(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for chunk := range slices.Chunk(paths, 200) {
+		text, err := command(ctx, r.Run, top, slices.Concat([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, chunk)...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, fields(text)...)
+	}
+	return out, nil
+}
+
 // GitDir is the absolute path of the checkout's .git directory.
 func (r *Repo) GitDir(ctx context.Context) (string, error) {
 	out, err := r.git(ctx, "rev-parse", "--absolute-git-dir")

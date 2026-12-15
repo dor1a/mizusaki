@@ -56,6 +56,103 @@ type Run struct {
 	Unsettled bool `json:"unsettled,omitempty"`
 	// Recreated are the services whose containers it replaced.
 	Recreated []string `json:"recreated,omitempty"`
+	// Options are what it was asked with (R45).
+	Options Options `json:"options,omitzero"`
+	// Steps are what it did so far, in order (R46).
+	Steps []Step `json:"steps,omitempty"`
+	// Done is what it did to each service, once it brought the stack up.
+	Done []Done `json:"done,omitempty"`
+}
+
+// Options are what a sync was asked with (R45).
+type Options struct {
+	// Prune is whether it removed the containers of services gone from Git:
+	// as asked, or as the stack's setting has it (R39).
+	Prune bool `json:"prune,omitempty"`
+	// Force recreates the services it syncs even when they are Synced.
+	Force bool `json:"force,omitempty"`
+	// Services are the services it was asked to sync, all when empty.
+	Services []string `json:"services,omitempty"`
+}
+
+// StepState is how a step of a sync went.
+type StepState string
+
+const (
+	StepRunning StepState = "Running"
+	StepDone    StepState = "Done"
+	StepFailed  StepState = "Failed"
+	// StepSkipped is a step the sync had no need of.
+	StepSkipped StepState = "Skipped"
+)
+
+// The steps of a sync, in the order it takes them (R46).
+const (
+	StepLock        = "lock"
+	StepFetch       = "fetch"
+	StepSettings    = "settings"
+	StepCheckout    = "checkout"
+	StepFastForward = "fast-forward"
+	StepEnv         = "env"
+	StepUp          = "up"
+	StepMounts      = "mounts"
+	StepRecord      = "record"
+	// StepStopped is where a sync that stopped between two steps stopped.
+	StepStopped = "stopped"
+)
+
+// Step is one step of a sync. Its error never holds what a command printed
+// (R30).
+type Step struct {
+	Name     string    `json:"name"`
+	State    StepState `json:"state"`
+	Started  time.Time `json:"started,omitzero"`
+	Finished time.Time `json:"finished,omitzero"`
+	Err      string    `json:"error,omitempty"`
+}
+
+// Action is what a sync did to one service.
+type Action string
+
+const (
+	Recreated Action = "Recreated"
+	// Left is a service whose containers it left as they were.
+	Left Action = "Left"
+	// Removed is a service gone from Git whose containers prune removed.
+	Removed Action = "Removed"
+	// NotChosen is a service left out of a sync of some services.
+	NotChosen Action = "NotChosen"
+)
+
+// Done is what a sync did to one service.
+type Done struct {
+	Service string `json:"service"`
+	Action  Action `json:"action"`
+}
+
+// Clone is a copy of r that shares nothing with it.
+func (r Run) Clone() Run {
+	r.Recreated = slices.Clone(r.Recreated)
+	r.Options.Services = slices.Clone(r.Options.Services)
+	r.Steps = slices.Clone(r.Steps)
+	r.Done = slices.Clone(r.Done)
+	return r
+}
+
+// Stop ends the step that runs as Failed with why, at now. A sync that
+// stopped between two steps gets a Failed step of its own, so the history
+// says where it stopped.
+func (r *Run) Stop(now time.Time, why string) {
+	stopped := false
+	for i := range r.Steps {
+		if r.Steps[i].State == StepRunning {
+			r.Steps[i].State, r.Steps[i].Finished, r.Steps[i].Err = StepFailed, now, why
+			stopped = true
+		}
+	}
+	if !stopped && !slices.ContainsFunc(r.Steps, func(s Step) bool { return s.State == StepFailed }) {
+		r.Steps = append(r.Steps, Step{Name: StepStopped, State: StepFailed, Started: now, Finished: now, Err: why})
+	}
 }
 
 // Deployed is what the last sync that brought a stack up left running.
@@ -454,6 +551,7 @@ func (s *Store) Interrupted(now time.Time) ([]Run, error) {
 			if r.Runs[i].Result == Running {
 				r.Runs[i].Result, r.Runs[i].Finished = Failed, now.UTC()
 				r.Runs[i].Err = "the agent stopped before the sync ended"
+				r.Runs[i].Stop(now.UTC(), r.Runs[i].Err)
 				changed = true
 				ended = append(ended, r.Runs[i])
 			}

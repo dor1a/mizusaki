@@ -286,6 +286,9 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 				r.Source.Err = err.Error()
 			}
 			st.Behind(pending)
+			if read == nil && st.Pending != nil {
+				a.gitChanges(ctx, &r, &st, &p)
+			}
 		}
 		if ctx.Err() != nil {
 			return protocol.Report{}, ctx.Err()
@@ -350,6 +353,21 @@ func (a *Agent) commits(ctx context.Context, r protocol.Report) map[string]git.C
 }
 
 // one works out the state of one stack in the checkout as it is, for a sync.
+// gitChanges notes on each service of st why Git would change it. Its
+// error is the report's, as one of Pending is: the status still holds.
+func (a *Agent) gitChanges(ctx context.Context, r *protocol.Report, st *status.Stack, p *compose.Project) {
+	ch, err := a.changes(ctx, *r, *st, p)
+	if err != nil {
+		if r.Source.Err == "" {
+			r.Source.Err = err.Error()
+		}
+		return
+	}
+	for i := range st.Services {
+		st.Services[i].Git = ch.why[st.Services[i].Name]
+	}
+}
+
 func (a *Agent) one(ctx context.Context, name string) (status.Stack, compose.Project, error) {
 	version, err := a.compose.Version(ctx)
 	if err != nil {

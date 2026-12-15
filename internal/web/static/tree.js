@@ -369,8 +369,22 @@
 
     // ---------- The panel of a node ----------
 
-    var current = "", tab = "Summary", timer = 0, closing = 0, scroll = 0, seq = 0, wanted = "", asking = false;
+    var current = "", tab = "Summary", subtab = "Live", timer = 0, period = 0, closing = 0, scroll = 0, seq = 0, wanted = "", asking = false;
+    // opened counts the times a panel was opened or closed, and posted the
+    // forms the panel posted.
+    var opened = 0, posted = 0;
     function nodeURL(key, n) { return base + "/node?key=" + encodeURIComponent(key) + "&r=" + n; }
+    // A request for a panel, as load sends it; the Sync panel's form posts
+    // others to the same place.
+    function isNodeGet(cfg) { return !!cfg && cfg.verb === "get" && !!cfg.path && cfg.path.indexOf(base + "/node?") === 0; }
+    // every refreshes the panel open every ms, or never for 0: the Sync panel
+    // keeps what was ticked, and Sync status asks each second while it runs.
+    function every(ms) {
+      if (ms === period) return;
+      period = ms;
+      clearInterval(timer);
+      timer = ms > 0 ? setInterval(load, ms) : 0;
+    }
     function pick(key) {
       nodes.forEach(function (n) { n.el.classList.toggle("picked", n.key === key); });
     }
@@ -399,7 +413,7 @@
     // another node's swaps what it shows in place.
     function open(key, write) {
       var was = drawer.classList.contains("open");
-      if (key !== current || !was) { tab = "Summary"; scroll = 0; waiting(key); }
+      if (key !== current || !was) { tab = "Summary"; scroll = 0; waiting(key); opened++; }
       current = key;
       if (write !== false) setParam("node", key);
       clearTimeout(closing);
@@ -411,17 +425,19 @@
         drawer.classList.add("open");
         backdrop.classList.add("open");
       }
-      clearInterval(timer);
-      timer = setInterval(load, 10000);
+      period = -1;
+      every(10000);
       pick(key);
     }
     function close() {
       if (!current) return;
+      opened++;
       current = "";
       wanted = "";
       asking = false;
       setParam("node", "");
       clearInterval(timer);
+      period = 0;
       drawer.classList.remove("open");
       backdrop.classList.remove("open");
       clearTimeout(closing);
@@ -435,24 +451,72 @@
       Array.prototype.forEach.call(buttons, function (b) { b.classList.toggle("on", b.dataset.tab === name); });
       Array.prototype.forEach.call(content.querySelectorAll("[data-pane]"), function (p) { p.hidden = p.dataset.pane !== name; });
     }
+    // showSub shows one of Live, Diff and Desired under a service's summary.
+    function showSub(name) {
+      var buttons = content.querySelectorAll("[data-subtab]");
+      if (!buttons.length) return;
+      if (!Array.prototype.some.call(buttons, function (b) { return b.dataset.subtab === name; })) name = buttons[0].dataset.subtab;
+      subtab = name;
+      Array.prototype.forEach.call(buttons, function (b) { b.classList.toggle("on", b.dataset.subtab === name); });
+      Array.prototype.forEach.call(content.querySelectorAll("[data-subpane]"), function (p) { p.hidden = p.dataset.subpane !== name; });
+    }
+    // pickServices ticks the services of the Sync panel: all, those out of
+    // sync, or none.
+    function pickServices(how) {
+      Array.prototype.forEach.call(content.querySelectorAll('input[name="services"]'), function (b) {
+        b.checked = how === "all" || how === "out" && b.dataset.out === "1";
+      });
+    }
     content.addEventListener("click", function (e) {
       var t = e.target.closest("[data-tab]");
       if (t) { scroll = 0; showTab(t.dataset.tab); return; }
+      var sub = e.target.closest("[data-subtab]");
+      if (sub) { showSub(sub.dataset.subtab); return; }
+      var pk = e.target.closest("[data-pick]");
+      if (pk) { e.preventDefault(); pickServices(pk.dataset.pick); return; }
       var link = e.target.closest("[data-node]");
       if (link) { e.preventDefault(); open(link.dataset.node); return; }
       if (e.target.closest('[data-act="close"]')) close();
     });
     backdrop.addEventListener("click", close);
+    // Sync and Sync status in the toolbar open their panels.
+    var statusBox = $("#app-status");
+    if (statusBox) statusBox.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-node]");
+      if (b) { e.preventDefault(); open(b.dataset.node); }
+    });
+    // A sync that started opens Sync status.
+    document.body.addEventListener("mizusaki-open", function (e) {
+      if (e.detail && e.detail.value) open(e.detail.value);
+    });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && current) close(); });
 
+    // A form the panel posts makes the answers to earlier requests late. Its
+    // own answer is for the panel as it was opened when it was posted, and
+    // only the answer to the newest form is shown.
+    document.body.addEventListener("htmx:beforeRequest", function (e) {
+      if (e.detail.target === content && !isNodeGet(e.detail.requestConfig)) {
+        wanted = "";
+        asking = false;
+        if (e.detail.xhr) e.detail.xhr.mizusakiForm = { node: current, opened: opened, posted: ++posted };
+      }
+    });
     document.body.addEventListener("htmx:beforeSwap", function (e) {
       if (e.detail.target !== content) return;
-      // An answer for a node no longer open is dropped.
-      var path = e.detail.requestConfig && e.detail.requestConfig.path;
-      if (!current || path !== wanted) { e.detail.shouldSwap = false; return; }
-      asking = false;
-      var body = $(".drawer-body", content);
-      scroll = body ? body.scrollTop : 0;
+      var cfg = e.detail.requestConfig;
+      if (!current) { e.detail.shouldSwap = false; return; }
+      if (isNodeGet(cfg)) {
+        // An answer for a node no longer open is dropped.
+        if (cfg.path !== wanted) { e.detail.shouldSwap = false; return; }
+        asking = false;
+        var body = $(".drawer-body", content);
+        scroll = body ? body.scrollTop : 0;
+      } else {
+        // An answer to a form of a panel no longer open is dropped too.
+        var form = e.detail.xhr && e.detail.xhr.mizusakiForm;
+        if (!form || form.node !== current || form.opened !== opened || form.posted !== posted) { e.detail.shouldSwap = false; return; }
+        scroll = 0;
+      }
     });
     // A request that failed lets the next refresh ask again.
     document.body.addEventListener("htmx:afterRequest", function (e) {
@@ -461,8 +525,11 @@
     document.body.addEventListener("htmx:afterSwap", function (e) {
       if (e.detail.target !== content) return;
       showTab(tab);
+      showSub(subtab);
       var body = $(".drawer-body", content);
       if (body) body.scrollTop = scroll;
+      var poll = $("[data-poll]", content);
+      every(poll ? parseInt(poll.dataset.poll, 10) || 0 : 10000);
     });
     document.body.addEventListener("htmx:oobAfterSwap", sync);
     document.body.addEventListener("htmx:afterSettle", sync);

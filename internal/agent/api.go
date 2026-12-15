@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -251,6 +252,7 @@ func (s *API) Handler() http.Handler {
 	api.HandleFunc("GET "+protocol.PathHistory, s.history)
 	api.HandleFunc("POST "+protocol.PathPause, s.pause)
 	api.HandleFunc("GET "+protocol.PathService, s.service)
+	api.HandleFunc("GET "+protocol.PathServiceGit, s.serviceGit)
 	api.HandleFunc("GET "+protocol.PathMounts, s.mounts)
 	api.HandleFunc("GET "+protocol.PathContainer, s.containerAnswer)
 	api.HandleFunc("GET "+protocol.PathMessages, s.messages)
@@ -306,6 +308,13 @@ func (r *refusal) Error() string { return r.msg }
 // a pause, a window or a sync of the same commit may have come in since it
 // was picked.
 func (s *API) start(stack, user string, auto bool) (history.Run, *os.File, error) {
+	return s.startWith(stack, protocol.SyncRequest{User: user}, auto)
+}
+
+// startWith is start for a sync that req asks for (R45): its services have
+// to be the stack's.
+func (s *API) startWith(stack string, req protocol.SyncRequest, auto bool) (history.Run, *os.File, error) {
+	user, locked := req.User, s.agent.now().UTC()
 	if !s.syncing.TryLock() {
 		what := "a sync"
 		if r := s.running.Load(); r != nil {
@@ -350,6 +359,14 @@ func (s *API) start(stack, user string, auto bool) (history.Run, *os.File, error
 		}
 		return history.Run{}, nil, &refusal{code, err.Error(), false}
 	}
+	if err := chosenIn(r, stack, req.Services); err != nil {
+		return history.Run{}, nil, &refusal{http.StatusConflict, err.Error(), false}
+	}
+	// Git can have moved since the one who asks looked, if the agent fetched
+	// on its own; the sync looks again once it fetched.
+	if err := asked(req, target(r)); err != nil {
+		return history.Run{}, nil, &refusal{http.StatusConflict, err.Error(), false}
+	}
 	if auto {
 		if why := autoWhy(r); why != "" {
 			return history.Run{}, nil, &refusal{http.StatusConflict, why, false}
@@ -365,8 +382,14 @@ func (s *API) start(stack, user string, auto bool) (history.Run, *os.File, error
 			return history.Run{}, nil, &refusal{http.StatusConflict, stack + " needs no automatic sync any more", false}
 		}
 	}
-	run := history.Run{ID: newID(s.agent.now()), Stack: stack, User: user, Auto: auto, From: r.Checkout.Commit,
-		Target: target(r), Started: s.agent.now().UTC(), Result: history.Running}
+	now := s.agent.now().UTC()
+	run := history.Run{ID: newID(now), Stack: stack, User: user, Auto: auto, From: r.Checkout.Commit,
+		Target: target(r), Started: now, Result: history.Running,
+		Options: history.Options{Force: req.Force, Services: slices.Clone(req.Services)},
+		Steps:   []history.Step{{Name: history.StepLock, State: history.StepDone, Started: locked, Finished: now}}}
+	if req.Prune != nil {
+		run.Options.Prune = *req.Prune
+	}
 	if err := s.agent.history.Put(run); err != nil {
 		s.log.Error("history", "err", err)
 		return history.Run{}, nil, &refusal{http.StatusInternalServerError, "the history of syncs cannot be written", false}
@@ -381,6 +404,12 @@ func (s *API) start(stack, user string, auto bool) (history.Run, *os.File, error
 // finish runs a sync that start let through, notes how it went and lets the
 // next one start.
 func (s *API) finish(run history.Run, lock *os.File, fetch func(context.Context) error) history.Run {
+	return s.finishWith(run, protocol.SyncRequest{User: run.User}, lock, fetch)
+}
+
+// finishWith is finish for a sync that req asks for. The status shows each
+// step as it begins and ends (R46).
+func (s *API) finishWith(run history.Run, req protocol.SyncRequest, lock *os.File, fetch func(context.Context) error) history.Run {
 	defer s.syncing.Unlock()
 	defer lock.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), s.syncLimit)
@@ -389,7 +418,7 @@ func (s *API) finish(run history.Run, lock *os.File, fetch func(context.Context)
 	if d, err := s.agent.history.Deployed(run.Stack); err == nil && d != nil {
 		since = d.Commit
 	}
-	s.agent.deploy(withLock(ctx, lock), &run, fetch)
+	s.agent.deploy(withLock(ctx, lock), &run, req, fetch, func(now history.Run) { s.running.Store(&now) })
 	if err := s.agent.history.Put(run); err != nil {
 		s.log.Error("history", "err", err)
 	}
@@ -410,11 +439,12 @@ func target(r protocol.Report) string {
 	return r.Checkout.Commit
 }
 
-// sync starts a sync of one stack (R29) and answers before it ends.
+// sync starts a sync of one stack (R29) and answers before it ends. A dry
+// run is answered with what a sync would do (R47).
 func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 	stack := req.PathValue("stack")
 	var body protocol.SyncRequest
-	if err := json.NewDecoder(io.LimitReader(req.Body, 4<<10)).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(req.Body, 16<<10)).Decode(&body); err != nil {
 		fail(w, http.StatusBadRequest, "the request is not a sync request")
 		return
 	}
@@ -423,7 +453,33 @@ func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 		fail(w, http.StatusBadRequest, "a sync needs the name of who asks for it")
 		return
 	}
-	run, lock, err := s.start(stack, body.User, false)
+	if len(body.Services) > maxServices {
+		fail(w, http.StatusBadRequest, fmt.Sprintf("a sync takes up to %d services", maxServices))
+		return
+	}
+	for _, name := range body.Services {
+		if !serviceName.MatchString(name) {
+			fail(w, http.StatusBadRequest, "a service is named with letters, digits, '.', '_' and '-'")
+			return
+		}
+	}
+	slices.Sort(body.Services)
+	body.Services = slices.Compact(body.Services)
+	if body.DryRun {
+		ctx, cancel := context.WithTimeout(req.Context(), statusLimit+fetchLimit)
+		defer cancel()
+		plan, err := s.plan(ctx, stack, body)
+		switch {
+		case errors.Is(err, errNoStack):
+			fail(w, http.StatusNotFound, err.Error())
+		case err != nil:
+			fail(w, http.StatusServiceUnavailable, err.Error())
+		default:
+			answer(w, http.StatusOK, plan)
+		}
+		return
+	}
+	run, lock, err := s.startWith(stack, body, false)
 	if err != nil {
 		var r *refusal
 		if errors.As(err, &r) {
@@ -433,8 +489,29 @@ func (s *API) sync(w http.ResponseWriter, req *http.Request) {
 		}
 		return
 	}
-	go s.finish(run, lock, s.fetchNow)
+	go s.finishWith(run, body, lock, s.fetchNow)
 	answer(w, http.StatusAccepted, run)
+}
+
+// serviceName is the shape of a Compose service's name.
+var serviceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`)
+
+// maxServices is the most services a sync is asked for by name.
+const maxServices = 200
+
+// chosenIn says why the services a sync is asked for are not the stack's,
+// going by the report r.
+func chosenIn(r protocol.Report, stack string, services []string) error {
+	i := slices.IndexFunc(r.Stacks, func(st status.Stack) bool { return st.Name == stack })
+	if i < 0 {
+		return errNoStack
+	}
+	for _, name := range services {
+		if !slices.ContainsFunc(r.Stacks[i].Services, func(s status.Service) bool { return s.Name == name }) {
+			return fmt.Errorf("%s has no service %s", stack, name)
+		}
+	}
+	return nil
 }
 
 // history answers the syncs of a stack, the newest first.
@@ -468,16 +545,10 @@ func (s *API) diff(w http.ResponseWriter, req *http.Request) {
 		if st.Name != req.PathValue("stack") {
 			continue
 		}
-		d := protocol.Diff{From: r.Checkout.Commit, To: r.Checkout.Commit}
-		if st.Pending != nil {
-			d.From, d.To = r.Source.Base, r.Source.Commit
-			text, err := s.agent.source.Diff(req.Context(), d.From, d.To, st.Pending.Files)
-			if err != nil {
-				fail(w, http.StatusServiceUnavailable, err.Error())
-				return
-			}
-			d.Text, d.Cut = cut(text, maxDiff)
-			d.Elsewhere = st.Pending.Elsewhere
+		d, err := s.stackDiff(req.Context(), r, st)
+		if err != nil {
+			fail(w, http.StatusServiceUnavailable, err.Error())
+			return
 		}
 		answer(w, http.StatusOK, d)
 		return

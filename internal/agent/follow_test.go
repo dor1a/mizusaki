@@ -31,6 +31,7 @@ type follower struct {
 	gone            map[string]bool        // stacks whose container was removed by hand
 	targets         map[string][]string    // the targets of the binds as the files have them, when not /m0, /m1, ...
 	started         map[string][]time.Time // when the containers of a stack started, when not one an hour from now
+	broken          map[string]bool        // stacks whose files Compose cannot read
 	api             *API
 }
 
@@ -39,7 +40,8 @@ func newFollower(t *testing.T) *follower {
 		t.Skip("no git")
 	}
 	f := &follower{t: t, upstream: filepath.Join(t.TempDir(), "upstream"), clone: filepath.Join(t.TempDir(), "clone"),
-		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}, targets: map[string][]string{}, started: map[string][]time.Time{}}
+		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}, targets: map[string][]string{}, started: map[string][]time.Time{},
+		broken: map[string]bool{}}
 	f.git(t.TempDir(), "init", "-q", "-b", "main", f.upstream)
 	f.commit(f.upstream, map[string]string{"h1/10-edge/docker-compose.yml": "a\n", "h1/50-apps/docker-compose.yml": "a\n", "h1/shared/x": "a\n"})
 	if err := os.Symlink("shared", filepath.Join(f.upstream, "h1/link")); err != nil {
@@ -125,6 +127,9 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 		out = "web h\n"
 	default:
 		name := strings.Split(args[2], "/")[1]
+		if f.broken[name] {
+			return nil, "services must be a mapping", fmt.Errorf("exit status 15")
+		}
 		list := f.binds[name]
 		if w, ok := f.written[name]; ok && slices.Contains(args, "--no-interpolate") {
 			list = w
