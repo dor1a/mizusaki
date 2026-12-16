@@ -63,7 +63,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R35 | A service's row, on a host's page and on the application's, opens what it is wired to and what Docker says of its containers. Wiring, as written in Git with its variables left as `${...}`: the env files it takes values from (the host's env file and its own `env_file` entries) and the names of the variables it uses, the files it mounts with whether Git tracks them and whether they changed since it started, its ports and its networks. Docker: the state, the exit code and whether memory ran out, the restarts and when it last started, the exit codes and times of the last health checks, the image and its digest, and the recent events (die, oom, restart, health status). No value of a variable, no log and no output of a health check leaves the host, since they can hold values from `.env` files (R27); the page says to run `docker logs` there with the container's ID |
 | R36 | `.cd/mizusaki.json` lists the stacks a host syncs on its own (`auto`), as patterns like the manual ones (R32), from the branch the agent follows; none by default. After each fetch (R18) the agent syncs the `auto` stacks that are OutOfSync, in the order of their tier numbers (R3) and one at a time, the same way as a manual sync (R29). Its own syncs are recorded as asked by `mizusaki`. Manual-only stacks are never synced on their own |
 | R37 | Self-heal: an `auto` stack that is OutOfSync while Git has nothing new for it, such as a container removed or changed by hand, is synced at the next fetch as well. A sync that failed, or that left the stack still not as Git has it, is not started again on its own for the same commit; a new commit or a manual sync starts it again |
-| R38 | Sync windows: `windows` in `.cd/mizusaki.json` lists times of day, with their time zone, in which no automatic sync starts, such as hikifune's run (P4). A manual sync still can, and the web UI shows that a window is on |
+| R38 | Sync windows: `windows` in `.cd/mizusaki.json` lists times of day, with their time zone, in which no automatic sync starts, such as hikifune's run (R55). A manual sync still can, and the web UI shows that a window is on |
 | R39 | Prune: a sync of a stack that matches `prune` in `.cd/mizusaki.json` passes `--remove-orphans`, so the containers of services removed from Git go. No stack is pruned unless listed (R6). A stack removed from Git is not taken down |
 | R40 | The automatic sync of an application can be paused from the web UI and started again. The agent keeps the pause in its data directory (R8), so it outlasts a restart, and the web UI shows it |
 | R41 | Secrets stay in the env file of each host (R16), outside Git. A sync is refused when the env file lacks a key that the example beside it (`.env.example` for `.env`) lists, and the refusal names the keys, never a value. Encrypting them in Git (sops and an age key per host) can come later, with rollback designed together |
@@ -80,13 +80,13 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | R52 | History, a button in an application's toolbar, opens a panel that lists its syncs newest first, as Argo CD's History and rollback does: every run the agent keeps (20 a stack), failed ones too, which Argo CD leaves out. A dry run leaves no run (R47). An entry shows when the sync started and how long it took, who started it (the automatic sync or the user), its result, and for a sync that succeeded and moved the commit, how long that commit stayed deployed: until the next such sync, or until now. It shows the commits from and to, with the author, time and subject of the one it deployed. The agent records them in the run when the sync starts (protocol 7), so older runs show the commit IDs alone. A click on an entry opens Sync status of that run, with its steps and what it did to each service (R46), and the address keeps it |
 | R53 | No button deploys an earlier commit (R19). An entry of a sync that succeeded and moved the commit shows a command to copy that makes the commit rolling the stack back: `git restore --source=<from> --staged --worktree -- <host>/<stack>`, then `git commit -- <host>/<stack>`, joined by `&&` so a restore that fails commits nothing. The commit leaves out work staged before. A path Git would read as a pattern goes in as `:(literal)`. It takes back the stack's directory alone, since the commits of a sync can change other stacks too (R2): `git revert <from>..<to>` would undo those as well. Files the stack mounts from outside its directory are not in the command. A person runs it in a clone, reads the diff and pushes, and the sync deploys it like any commit (R11) |
 | R54 | The web UI is in English or Korean, as ukai is. English is the default. A globe menu at the foot of the sidebar posts the choice to `/lang`, which keeps it in a `mizusaki_lang` cookie (a year, HttpOnly, SameSite=Lax) and returns to the page it came from, on this server only. HTMX requests carry the language in a header, so the parts that reload stay in it. Texts are looked up by their English, so one without a translation shows in English. A test collects the texts of the templates and the Go code and fails on one with no Korean, on a Korean entry nothing uses, and on a format whose verbs differ. API answers, logs and Discord messages stay in English |
+| R55 | Every automatic stack has a window closed from 00:50 to 01:30 (R38), so mizusaki does not sync a stack while hikifune's update at 01:00 recreates its containers |
 
 ### Proposed
 
 | ID | Proposal | Why |
 | -- | -- | -- |
 | P3 | Only Compose stacks. DNS and tunnel routes, and identity provider configuration, stay where they are managed now | Each has its own tool and source of truth |
-| P4 | A sync window around hikifune's update run (for example 00:50 to 01:30) | mizusaki should not sync a stack while hikifune recreates its containers |
 
 ### Not doing
 
@@ -124,7 +124,7 @@ Measured for M1, with the same files each time:
 | Leaves alone | Image updates (R17) | Configuration: it copies everything but the image |
 | Runs | On a push to Git, or by hand | On its daily schedule |
 
-The two meet on the same containers, so P4 keeps them apart in time and R17 keeps them apart in what they change.
+The two meet on the same containers, so R55 keeps them apart in time and R17 keeps them apart in what they change.
 
 ## Milestones
 
@@ -279,6 +279,26 @@ U4 is done when:
 ### M6. Release candidate
 
 - One low-risk stack on one host first, then the rest of that host, then the other hosts.
+
+The pieces go where hikifune's do:
+
+| Piece | Where | How |
+| -- | -- | -- |
+| Server | sol `50-apps`, on `10-edge` and `50-apps` | `mizusaki.phomelo.com` through the tunnel, `MIZUSAKI_AUTH=oidc` with a provider in the authentik blueprints of `30-sso` |
+| Agent | each host's `00-host`, on the host network | Docker through the socket proxy (`tcp://127.0.0.1:2375`), the checkout and the host's Compose plugin mounted as in the README, a token of its own, a read-only deploy key (R10), listening on the host's tailnet address (R20) |
+| First stack | atsui `40-monitoring` | Alloy alone: if a sync goes wrong, only that host's logs and metrics stop |
+
+`00-host` and `02-socket` stay manual on every host (R14), and so does sol `50-apps` while the server is in it. Every `auto` stack gets a window closed from 00:50 to 01:30, around hikifune's update at 01:00 (R55). Both images carry a healthcheck, and Compose sets its timeout to 10s, as for the other apps.
+
+M6 is done when:
+
+1. A tag `v0.1.0-rc.N` builds both images, and the server and the agents run the same one.
+2. Each agent, started with no stack set `auto`, shows every stack of its host Synced without syncing anything. A stack that shows OutOfSync is explained before going on: another path or another Compose version changes the hash.
+3. Signing in goes through authentik: a member of the allowed group gets in and anyone else is refused.
+4. With atsui `40-monitoring` set `auto`, a commit that changes it alone is synced within one poll, Discord gets the message and the history keeps the run. A revert commit rolls it back the same way (R11).
+5. A commit pushed while the window is closed is synced once it opens.
+6. The rest of atsui is synced by hand from the web UI, then sol and nukumori.
+7. No panel, log line or Discord message holds a value from an `.env` file.
 
 ## Open questions
 
