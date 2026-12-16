@@ -19,8 +19,12 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 # The agent runs docker, git and the repository's wrapper script, which is
 # bash. There is no Compose plugin on purpose: it has to be the host's own,
 # mounted in, since another version gives the same stack another hash.
+#
+# ssh is for a repository followed over SSH (R10). It refuses to run as a user
+# that /etc/passwd does not name, and looks for its key in the home directory
+# named there, so an agent run as the checkout's owner mounts the host's.
 FROM alpine:3.23 AS agent
-RUN apk add --no-cache bash ca-certificates docker-cli git tzdata
+RUN apk add --no-cache bash ca-certificates docker-cli git openssh-client-default tzdata
 COPY --from=build /out/mizusaki-agent /usr/local/bin/mizusaki-agent
 # The agent's own copy of the repository goes in /data.
 RUN install -d -o 65532 -g 65532 -m 0700 /data
