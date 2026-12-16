@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. The web UI in the shape of Argo CD is built up to U3; next is U4, then M6, the release candidate on real hosts. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. The web UI in the shape of Argo CD is built up to U4. Next is M6, the release candidate on real hosts, which is designed but not deployed. [How it works](../README.md#how-it-works) in the README has the picture of the whole. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -27,7 +27,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | ID | Requirement |
 | -- | -- |
 | R1 | mizusaki deploys the way a person does with Docker's own tools: `docker compose -f ./<stack>/docker-compose.yml up -d`, with `--remove-orphans` when prune is on, from the same checkout path, with the host's own Compose plugin and the same values of variables (an env file given with `--env-file`, or the `.env` in the stack's directory). The result of a sync and of a manual run is the same, so falling back to the manual way never recreates containers. A wrapper a repository keeps for people (such as `stack.sh`) is not needed, and nothing pulls images, which would step on hikifune |
-| R2 | The Git repository that already holds the Compose files is the GitOps repository, as it is. It is not split or renamed. mizusaki's own settings go in one directory in it (for example `.cd/`) |
+| R2 | The Git repository that already holds the Compose files is the GitOps repository, as it is. It is not split, and its directories stay as they are; only its name changes, to `compose-gitops` (M6). mizusaki's own settings go in one directory in it (for example `.cd/`) |
 | R3 | An application is one stack on one host. An application set makes them from the `<host>/<stack>` directories. Stacks deploy in the order of their tier numbers, like sync waves |
 | R4 | Desired state: `docker compose config --hash` plus a hash of the contents of the mounted files Git tracks (`git ls-files` under each bind-mount source). Files an app writes into its own config directory (homepage's logs) and the host `.env` stay out; the `.env` values already reach `config --hash`. Live state: the `com.docker.compose.config-hash` label and the state of the containers. An application is Synced or OutOfSync, and Unknown when its desired state cannot be worked out. Until the agent records what it deployed (M3), a tracked file written after the container started stands in for the hash of the mounted files. The label `mizusaki.files: ignore` leaves them out for a service that reads them again by itself |
 | R5 | Health: a container's health check when it has one. Without one, a container that keeps running for 2 minutes with no restart is Healthy, one that keeps restarting or exits non-zero is Degraded, one with `restart: no` or `on-failure` that exited 0 is Completed, and a missing one is Missing. A missing one whose service says `restart: no` or `on-failure` is Completed too, since the wrapper removes init containers that are done |
@@ -94,6 +94,7 @@ What was wanted is the shape of Argo CD (applications, sync status, health, sync
 | -- | -- |
 | Canary and blue-green deployments | Out of scope for a few hosts |
 | Deploying from a copy of the repository other than the host's checkout | Breaks R1 |
+| Docker Swarm, also as a swarm of one on each host, for its configs and secrets | They would keep configuration off the host's disk, but only Swarm services can use them, so every stack would move from `docker compose up` to `docker stack deploy`. That ignores `restart`, `network_mode`, `devices`, `privileged` and `pid`, and refuses the way Compose reserves a GPU: 12 of the 64 services on the three hosts could not move with the settings they have. A config cannot be changed, only replaced by one with another name, and a Swarm service has no Compose hash to compare (R4) |
 | HTTP and TCP checks that mizusaki runs from a label | A service that needs one gets a Compose health check, which R5 already reads |
 | Stopping a sync from the web UI | Compose stopped part of the way leaves the stack half changed (R46) |
 | Argo CD's Apply Only, Replace, Retry and Sync Options | They are for Kubernetes, or Force and R37 already cover them (R45) |
@@ -280,27 +281,36 @@ U4 is done when:
 
 - One low-risk stack on one host first, then the rest of that host, then the other hosts.
 
-The pieces go where hikifune's do:
+The pieces go where hikifune's do. `web1` is the host with the server and `web2` the second one; the private Compose repository says which hosts they are.
 
 | Piece | Where | How |
 | -- | -- | -- |
-| Server | sol `50-apps`, on `10-edge` and `50-apps` | `mizusaki.phomelo.com` through the tunnel, `MIZUSAKI_AUTH=oidc` with a provider in the authentik blueprints of `30-sso` |
-| Agent | the `00-host` of sol and atsui, on the host network | Docker through the socket proxy (`tcp://127.0.0.1:2375`), the checkout and the host's Compose plugin mounted as in the README, a token of its own, a read-only deploy key (R10), listening on the host's tailnet address (R20) |
-| First stack | atsui `40-monitoring` | Alloy alone: if a sync goes wrong, only that host's logs and metrics stop |
+| Server | web1 `50-apps`, on `10-edge` and `50-apps` | A public name through the tunnel, `MIZUSAKI_AUTH=oidc` with a provider in the authentik blueprints of `30-sso` |
+| Agent | the `00-host` of web1 and web2, on the host network | Docker through the socket proxy (`tcp://127.0.0.1:2375`), the checkout and the host's Compose plugin mounted as in the README, a token of its own, a read-only deploy key (R10), listening on the host's tailnet address (R20) |
+| First stack | web2 `40-monitoring` | Alloy alone: if a sync goes wrong, only that host's logs and metrics stop |
 
-`00-host` and `02-socket` stay manual on every host (R14), and so does sol `50-apps` while the server is in it. Every `auto` stack gets a window closed from 00:50 to 01:30, around hikifune's update at 01:00 (R55). Both images carry a healthcheck, and Compose sets its timeout to 10s, as for the other apps.
+On a host, the clone goes to `/docker/gitops`, and `/docker/compose` is a link to the host's directory in it:
+
+| Path | Whose | Setting |
+| -- | -- | -- |
+| `/docker/gitops` | mizusaki's. The agent compares against its own copy of GitHub (R24) and writes here only in a sync | `MIZUSAKI_AGENT_CLONE_DIR=/docker/gitops/<host>` |
+| `/docker/compose` | People's, to read the files and to bring a stack up by hand | `MIZUSAKI_AGENT_DIR=/docker/compose` |
+
+People and the agent both bring stacks up from `/docker/compose`, since Compose hashes that path as written ([why](#what-the-hash-depends-on)). Before the first agent starts, the repository is renamed from `compose-stack` to `compose-gitops`, the clones move to `/docker/gitops`, and the containers of web1 brought up from the clone's own path are brought up again from `/docker/compose`.
+
+`00-host` and `02-socket` stay manual on every host (R14), and so does web1 `50-apps` while the server is in it. Every `auto` stack gets a window closed from 00:50 to 01:30, around hikifune's update at 01:00 (R55). Both images carry a healthcheck, and Compose sets its timeout to 10s, as for the other apps.
 
 M6 is done when:
 
 1. A tag `v0.1.0-rc.N` builds both images, and the server and the agents run the same one.
 2. Each agent, started with no stack set `auto`, shows every stack of its host Synced without syncing anything. A stack that shows OutOfSync is explained before going on: another path or another Compose version changes the hash.
 3. Signing in goes through authentik: a member of the allowed group gets in and anyone else is refused.
-4. With atsui `40-monitoring` set `auto`, a commit that changes it alone is synced within one poll, Discord gets the message and the history keeps the run. A revert commit rolls it back the same way (R11).
+4. With web2 `40-monitoring` set `auto`, a commit that changes it alone is synced within one poll, Discord gets the message and the history keeps the run. A revert commit rolls it back the same way (R11).
 5. A commit pushed while the window is closed is synced once it opens.
-6. The rest of atsui is synced by hand from the web UI, then sol.
-
-nukumori waits until it moves off Synology: its Compose is 2.20.1, and a plugin of its own beside the one stacks are brought up with would give every stack another hash.
+6. The rest of web2 is synced by hand from the web UI, then web1.
 7. No panel, log line or Discord message holds a value from an `.env` file.
+
+The third host, a Synology NAS, waits until it is replaced by a plain Linux machine: its Compose is 2.20.1, and a plugin of its own beside the one stacks are brought up with would give every stack another hash.
 
 ## Open questions
 
