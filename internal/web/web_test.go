@@ -356,7 +356,7 @@ func TestSignIn(t *testing.T) {
 func TestSettingsSignIn(t *testing.T) {
 	a := auth.New(auth.Settings{PublicURL: "https://m.example.com", Issuer: "https://id.example.com/app", ClientID: "m", ClientSecret: "clientsecretvalue", Group: "admins",
 		GroupsClaim: "groups", Scopes: []string{"openid"}, SessionKey: []byte(strings.Repeat("sessionkey", 4))}, nil)
-	ag, err := server.NewAgent("up", "http://100.64.0.1:7788", "agenttokenvalue0123456789abcdef")
+	ag, err := server.NewAgent("up", "http://192.0.2.1:7788", "agenttokenvalue0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestSettingsSignIn(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.settings(w, httptest.NewRequest("GET", "/settings", nil))
 	body := w.Body.String()
-	for _, want := range []string{"<code>https://id.example.com/app</code>", "group <code>admins</code>", "<code>https://m.example.com</code>", "up <code>http://100.64.0.1:7788</code>"} {
+	for _, want := range []string{"<code>https://id.example.com/app</code>", "group <code>admins</code>", "<code>https://m.example.com</code>", "up <code>http://192.0.2.1:7788</code>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q", want)
 		}

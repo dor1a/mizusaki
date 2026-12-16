@@ -90,10 +90,10 @@ func TestVersion(t *testing.T) {
 }
 
 func TestEnv(t *testing.T) {
-	vars := map[string]string{"PATH": "/bin", "DOCKER_HOST": "tcp://127.0.0.1:2375", "HOST": "sol", "TOKEN": "x", "EMPTY": "", "COMPOSE_FILE": "y"}
+	vars := map[string]string{"PATH": "/bin", "DOCKER_HOST": "tcp://127.0.0.1:2375", "HOST": "web1", "TOKEN": "x", "EMPTY": "", "COMPOSE_FILE": "y"}
 	lookup := func(name string) (string, bool) { v, ok := vars[name]; return v, ok }
 	env := Env([]string{"HOST", "EMPTY", "NOPE"}, lookup)
-	if want := []string{"PATH=/bin", "DOCKER_HOST=tcp://127.0.0.1:2375", "HOST=sol", "EMPTY="}; !slices.Equal(env, want) {
+	if want := []string{"PATH=/bin", "DOCKER_HOST=tcp://127.0.0.1:2375", "HOST=web1", "EMPTY="}; !slices.Equal(env, want) {
 		t.Errorf("got %q", env)
 	}
 }

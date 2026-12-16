@@ -6,7 +6,7 @@ import (
 )
 
 func TestSettings(t *testing.T) {
-	s, err := parseSettings([]byte(`{"manual": ["*/00-host", "sol/02-socket"]}`))
+	s, err := parseSettings([]byte(`{"manual": ["*/00-host", "web1/02-socket"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -14,11 +14,11 @@ func TestSettings(t *testing.T) {
 		prefix, stack string
 		want          bool
 	}{
-		{"sol/", "00-host", true},
-		{"atsui/", "00-host", true},
-		{"sol/", "02-socket", true},
-		{"atsui/", "02-socket", false},
-		{"sol/", "50-apps", false},
+		{"web1/", "00-host", true},
+		{"web2/", "00-host", true},
+		{"web1/", "02-socket", true},
+		{"web2/", "02-socket", false},
+		{"web1/", "50-apps", false},
 		// A checkout at the top of the repository has no host directory.
 		{"", "00-host", false},
 	} {
@@ -30,7 +30,7 @@ func TestSettings(t *testing.T) {
 		t.Errorf("a pattern without a host directory: %v", err)
 	}
 	for _, bad := range []string{
-		`{"manual": ["sol/["]}`,
+		`{"manual": ["web1/["]}`,
 		`{"manual": [""]}`,
 		`{"manual": ["a/b/c"]}`,
 		`{"manaul": []}`,
@@ -45,7 +45,7 @@ func TestSettings(t *testing.T) {
 }
 
 func TestAutoAndPrune(t *testing.T) {
-	s, err := parseSettings([]byte(`{"manual": ["*/00-host"], "auto": ["*/*"], "prune": ["sol/50-*"]}`))
+	s, err := parseSettings([]byte(`{"manual": ["*/00-host"], "auto": ["*/*"], "prune": ["web1/50-*"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,10 +53,10 @@ func TestAutoAndPrune(t *testing.T) {
 		prefix, stack string
 		auto, prune   bool
 	}{
-		{"sol/", "50-apps", true, true},
-		{"atsui/", "50-apps", true, false},
+		{"web1/", "50-apps", true, true},
+		{"web2/", "50-apps", true, false},
 		// A manual-only stack is never synced on its own.
-		{"sol/", "00-host", false, false},
+		{"web1/", "00-host", false, false},
 	} {
 		if got := s.IsAuto(c.prefix, c.stack); got != c.auto {
 			t.Errorf("auto %s%s: %v, want %v", c.prefix, c.stack, got, c.auto)

@@ -55,7 +55,7 @@ type Config struct {
 	// is the image the messages show.
 	Webhook, Avatar string
 	// WebURL is where the web UI shows this host's applications, such as
-	// https://cd.example.com/apps/sol; a message links to the application
+	// https://cd.example.com/apps/web1; a message links to the application
 	// below it.
 	WebURL string
 }

@@ -52,7 +52,7 @@ func loadAgents(get func(key, def string) string) ([]*server.Agent, error) {
 		agents = append(agents, a)
 	}
 	if len(agents) == 0 && len(errs) == 0 {
-		errs = append(errs, errors.New("MIZUSAKI_AGENTS is required: a list such as web1=http://100.64.0.1:7788,web2=http://100.64.0.2:7788"))
+		errs = append(errs, errors.New("MIZUSAKI_AGENTS is required: a list such as web1=http://192.0.2.1:7788,web2=http://192.0.2.2:7788"))
 	}
 	return agents, errors.Join(errs...)
 }
