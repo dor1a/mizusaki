@@ -21,6 +21,39 @@
 - Judges containers without a health check by how long they keep running, whether they restart, and how they exit.
 - Runs a small agent on each Docker host and a server that holds the web UI. The server keeps no state of its own: what to deploy lives in Git, and the deploy history lives with the agents, so a second server can run next to the first. Each agent sends its own Discord messages.
 
+## How it works
+
+```mermaid
+flowchart TB
+    you(["You"])
+    repo[("Git repository")]
+    server["mizusaki<br/>web UI"]
+
+    subgraph host["Each Docker host"]
+        agent["mizusaki-agent"]
+        clone["/docker/gitops<br/>the checkout"]
+        link["/docker/compose<br/>this host's directory in it"]
+        env[".env<br/>secrets, not in Git"]
+        containers["Containers"]
+    end
+
+    you -- "commit" --> repo
+    you -- "look, sync" --> server
+    repo -- "fetched every 3 minutes" --> agent
+    server -- "status, syncs" --> agent
+    agent -- "written in a sync only" --> clone
+    clone -- "symlink" --> link
+    env --> link
+    link -- "docker compose up -d" --> containers
+```
+
+1. You push a commit. Each agent fetches it into a copy of its own (`/data`), read-only, and compares that with the checkout, and the checkout with the containers that run.
+2. A stack that differs shows as OutOfSync in the web UI, with the commits and the diff. Nothing on the host has changed yet.
+3. A sync moves the checkout forward and runs `docker compose up -d` with the host's own Compose, then makes again the services whose mounted files changed. Someone starts it from the web UI, or the agent does for a stack listed under `auto`.
+4. The agent keeps what the sync did, and tells Discord of an automatic sync that changed something and of any that failed.
+
+Docker has no store for configuration, as Kubernetes has for ConfigMaps, so the files a container mounts have to be on the disk of its host. That is why every host has an agent and a checkout. The agent's image holds no configuration: the repository and the directories it works with come from its environment variables and mounts.
+
 ## With hikifune
 
 mizusaki is meant to run next to [hikifune](https://github.com/dor1a/hikifune), which updates container images. They split the work the way a harbor does:
@@ -102,9 +135,9 @@ docker build --target agent -t mizusaki-agent .
 docker run --rm --network host --user "$(id -u):$(id -g)" \
   -e DOCKER_HOST=tcp://127.0.0.1:2375 \
   -e MIZUSAKI_AGENT_DIR=/docker/compose \
-  -e MIZUSAKI_AGENT_CLONE_DIR=/docker/compose-stack/myhost \
-  -v /docker/compose-stack:/docker/compose-stack:ro \
-  -v /docker/compose-stack/myhost:/docker/compose:ro \
+  -e MIZUSAKI_AGENT_CLONE_DIR=/docker/gitops/myhost \
+  -v /docker/gitops:/docker/gitops:ro \
+  -v /docker/gitops/myhost:/docker/compose:ro \
   -v /usr/libexec/docker/cli-plugins/docker-compose:/usr/libexec/docker/cli-plugins/docker-compose:ro \
   mizusaki-agent status
 ```
@@ -120,7 +153,7 @@ Both binaries read their settings from environment variables. [.env.example](.en
 | Variable | Default | Sets |
 | -- | -- | -- |
 | `MIZUSAKI_LISTEN` | `:7787` | The address the server listens on |
-| `MIZUSAKI_AGENTS` | | The agents, separated by commas: `web1=http://100.64.0.1:7788,web2=http://100.64.0.2:7788`. A name has lowercase letters, digits and hyphens |
+| `MIZUSAKI_AGENTS` | | The agents, separated by commas: `web1=http://192.0.2.1:7788,web2=http://192.0.2.2:7788`. A name has lowercase letters, digits and hyphens |
 | `MIZUSAKI_TOKEN_<NAME>` | | The token of each agent, with its name in upper case and `_` for `-`: `MIZUSAKI_TOKEN_WEB1` |
 | `MIZUSAKI_AUTH` | | Required. `oidc` signs people in through an OpenID Connect provider. `none` has no sign-in, for a server only those who may see it can reach |
 | `MIZUSAKI_PUBLIC_URL` | | For `oidc`: where browsers reach the server. The provider sends them back to `/oauth/callback` there, and to `/signed-out` after a sign-out |
