@@ -285,7 +285,7 @@ The pieces go where hikifune's do:
 | Piece | Where | How |
 | -- | -- | -- |
 | Server | sol `50-apps`, on `10-edge` and `50-apps` | `mizusaki.phomelo.com` through the tunnel, `MIZUSAKI_AUTH=oidc` with a provider in the authentik blueprints of `30-sso` |
-| Agent | each host's `00-host`, on the host network | Docker through the socket proxy (`tcp://127.0.0.1:2375`), the checkout and the host's Compose plugin mounted as in the README, a token of its own, a read-only deploy key (R10), listening on the host's tailnet address (R20) |
+| Agent | the `00-host` of sol and atsui, on the host network | Docker through the socket proxy (`tcp://127.0.0.1:2375`), the checkout and the host's Compose plugin mounted as in the README, a token of its own, a read-only deploy key (R10), listening on the host's tailnet address (R20) |
 | First stack | atsui `40-monitoring` | Alloy alone: if a sync goes wrong, only that host's logs and metrics stop |
 
 `00-host` and `02-socket` stay manual on every host (R14), and so does sol `50-apps` while the server is in it. Every `auto` stack gets a window closed from 00:50 to 01:30, around hikifune's update at 01:00 (R55). Both images carry a healthcheck, and Compose sets its timeout to 10s, as for the other apps.
@@ -297,7 +297,9 @@ M6 is done when:
 3. Signing in goes through authentik: a member of the allowed group gets in and anyone else is refused.
 4. With atsui `40-monitoring` set `auto`, a commit that changes it alone is synced within one poll, Discord gets the message and the history keeps the run. A revert commit rolls it back the same way (R11).
 5. A commit pushed while the window is closed is synced once it opens.
-6. The rest of atsui is synced by hand from the web UI, then sol and nukumori.
+6. The rest of atsui is synced by hand from the web UI, then sol.
+
+nukumori waits until it moves off Synology: its Compose is 2.20.1, and a plugin of its own beside the one stacks are brought up with would give every stack another hash.
 7. No panel, log line or Discord message holds a value from an `.env` file.
 
 ## Open questions
