@@ -67,7 +67,7 @@ A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
 ## Install
 
-The examples are for a host `web1` and use the 0.1.0 images, `ghcr.io/dor1a/mizusaki:0.1.0` and `ghcr.io/dor1a/mizusaki-agent:0.1.0`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
+The examples are for a host `web1` and use the 0.1.1 images, `ghcr.io/dor1a/mizusaki:0.1.1` and `ghcr.io/dor1a/mizusaki-agent:0.1.1`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
 
 ### 1. The host
 
@@ -96,7 +96,7 @@ Put a key that can only read the repository in `ssh` as `id_ed25519`, such as a 
 ```yaml
 services:
   mizusaki-agent:
-    image: ghcr.io/dor1a/mizusaki-agent:0.1.0
+    image: ghcr.io/dor1a/mizusaki-agent:0.1.1
     restart: unless-stopped
     network_mode: host
     labels:
@@ -129,7 +129,7 @@ services:
 ```yaml
 services:
   mizusaki:
-    image: ghcr.io/dor1a/mizusaki:0.1.0
+    image: ghcr.io/dor1a/mizusaki:0.1.1
     restart: unless-stopped
     ports:
       - "127.0.0.1:7787:7787"
@@ -156,7 +156,7 @@ Until the repository has a `.cd/mizusaki.json`, no stack is synced on its own. L
 
 The server asks the agent on each host and shows every stack: whether it matches Git, how its containers run, and why not if so. A change shows once it is in Git, before anyone pulls it, with its commits and the diff. Agents fetch into a copy of their own, so the checkout and the containers stay as they are until someone syncs.
 
-The home page lists the applications of every host, as Argo CD's application list does: a summary of their sync status, health and automatic sync, filters that the page's address keeps, and each host's applications as a table or as tiles. A host that does not answer within five seconds shows as not answering, and the others show as usual.
+The home page lists the applications of every host, as Argo CD's application list does: a summary of their sync status, health and automatic sync, a map from the repository to the hosts and their applications, filters that the page's address keeps, and each host's applications as a table or as tiles. A host that does not answer within five seconds shows as not answering, and the others show as usual.
 
 The Sync button on an application's page opens the Sync panel, shaped like Argo CD's: Prune for this sync, Dry run, Force, and the services to sync. The agent moves the checkout forward to the branch in Git, runs `docker compose -f ./<stack>/docker-compose.yml up -d` from the path people use with the host's own Compose, as a person would, and makes again the services whose mounted files changed. A sync of some services runs Compose on them alone (`--no-deps`), so the others and what they depend on stay as they are. A dry run changes nothing and lists what a sync would do, going by the files without running Compose. Prune lists the containers it removes and asks for `prune` to be typed, and Force for a second click. A sync removes no container prune did not list: one that would is refused before it brings the stack up. A sync is for the commit the panel showed: when Git moved on before it starts, it is refused and nothing changes. Sync status shows each step of a sync while it runs, and what it did to each service. A service's panel in the tree has Live, Diff and Desired: what runs against what the files give, what Git changes in the service's block and in the files it mounts, and the block as written. A sync is refused while the checkout has uncommitted changes, commits Git does not have, or something untracked where Git adds a file, and one sync runs at a time on a host. Diffs leave out env files, should Git track one, and only count them. Each sync is kept on the agent with who asked for it, the commits, the result and the services it made again, but not what the commands printed, since that can hold values from `.env` files. The agent runs as the user who owns the checkout, so the files it writes keep their owner.
 
@@ -179,7 +179,7 @@ The stacks under `auto` are synced by their agent after each fetch, one at a tim
 
 With `MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL` set, an agent tells Discord of an automatic sync that brought in a commit or recreated a container, and of any sync that failed or left the stack still not as Git has it. It also tells of a stack that stays drifted from Git, unhealthy or unreadable for two polls in a row, and again once it is back. A message names the host, the application, the commits and the services, never a value from an `.env` file. Each agent keeps its last 200 messages, with a webhook or without one, and the Notifications page lists them with what became of each: sent, waiting, or not sent and why.
 
-The Settings page shows how each agent is set up and what `.cd/mizusaki.json` says, with the applications on the host each pattern applies to and whether a sync window is on now. An application only Git has so far is listed too, and an `auto` pattern leaves out one that `manual` also matches, as the sync does. It is read only: the settings change with a commit in Git, and no token, secret or webhook address shows there.
+The Settings page shows how each agent is set up and what `.cd/mizusaki.json` says, with the applications on the host each pattern applies to and whether a sync window is on now. An application only Git has so far is listed too, and an `auto` pattern leaves out one that `manual` also matches, as the sync does. It is read only: the settings change with a commit in Git, and no token or secret shows there. The Discord webhook shows without its token.
 
 A service's name opens what it is wired to, as written in Git with its variables left as `${...}`: its env files, the names of the variables it uses, its mounts with how many of their files Git tracks and how many changed since it started, its ports and its networks. Below that are its containers as Docker has them: the state, exit code, restarts, health checks, image digest and the events of the last day. Logs stay on the host, and the page gives the `docker logs` command for each container.
 
@@ -230,7 +230,7 @@ docker run --rm --network host --user "$(id -u):$(id -g)" \
 
 Here `/docker/compose` is a symlink to the host's directory in the clone, and Docker is reached through a socket proxy. Another path or another version of Compose gives the same stack another configuration hash, and everything would look OutOfSync ([why](docs/PLAN.md#what-the-hash-depends-on)). The command exits with 1 when a stack's status cannot be worked out, and with 0 otherwise, OutOfSync or not.
 
-A service that reads its mounted files again by itself can carry the label `mizusaki.files: ignore`, so that a change to them does not make it OutOfSync.
+A service that reads its mounted files again by itself can carry the label `mizusaki.files: ignore`, so that a change to them does not make it OutOfSync. The resource tree leaves them out, and the service's panel still lists the mount.
 
 ## Configuration
 
