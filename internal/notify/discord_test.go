@@ -17,13 +17,19 @@ func TestWebhookURLs(t *testing.T) {
 	if err := CheckWebhook(good); err != nil {
 		t.Error(err)
 	}
-	for _, bad := range []string{"", "discord.com/api/webhooks/1/t", "https://discord.com/api/webhooks/123456", "ftp://x/api/webhooks/1/t"} {
+	for _, bad := range []string{"", "discord.com/api/webhooks/1/t", "https://discord.com/api/webhooks/123456", "ftp://x/api/webhooks/1/t",
+		"https://discord.com/api/webhooks/123456/secret-token/slack", "https://discord.com/api/webhooks/123456/secret-token/secret-token", "https://discord.com/api/webhooks/123456//"} {
 		if err := CheckWebhook(bad); err == nil || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
-	if got := Redact(good); got != "https://discord.com/api/webhooks/123456/…" {
-		t.Errorf("Redact = %s", got)
+	for _, u := range []string{good, good + "/", good + "/slack", good + "?thread_id=1"} {
+		if got := Redact(u); got != "https://discord.com/api/webhooks/123456/…" {
+			t.Errorf("Redact(%q) = %s", u, got)
+		}
+		if got := (&Discord{URL: u}).scrub("POST " + u + ": secret-token is unknown"); strings.Contains(got, "secret") {
+			t.Errorf("scrub with %q = %s", u, got)
+		}
 	}
 }
 

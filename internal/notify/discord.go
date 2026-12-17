@@ -62,11 +62,13 @@ const (
 )
 
 // CheckWebhook tells whether u looks like a Discord webhook URL:
-// http(s)://host/api/webhooks/<id>/<token>. The error never repeats it.
+// http(s)://host/api/webhooks/<id>/<token>. What can follow the token, such
+// as /slack, takes another kind of message. The error never repeats u.
 func CheckWebhook(u string) error {
 	p, err := url.Parse(u)
 	if err == nil && (p.Scheme == "https" || p.Scheme == "http") && p.Host != "" {
-		if id, token, ok := webhookPath(p.Path); ok && id != "" && token != "" {
+		_, rest, _ := strings.Cut(p.Path, "/api/webhooks/")
+		if id, token, ok := webhookPath(p.Path); ok && id != "" && token != "" && strings.Trim(rest, "/") == id+"/"+token {
 			return nil
 		}
 	}
@@ -79,10 +81,12 @@ func webhookPath(path string) (id, token string, ok bool) {
 		return "", "", false
 	}
 	id, token, _ = strings.Cut(strings.Trim(rest, "/"), "/")
+	token, _, _ = strings.Cut(token, "/")
 	return id, token, true
 }
 
-// Redact shows a webhook URL without its token.
+// Redact shows a webhook URL without its token, and without what does not
+// belong to one of Discord's, which can be a secret too.
 func Redact(u string) string {
 	p, err := url.Parse(u)
 	if err != nil || p.Host == "" {
