@@ -8,10 +8,7 @@
 
 </div>
 
-> [!NOTE]
-> This is a draft. The web UI shows the state of every host's stacks and what each service is wired to, syncs one by hand, lists what the agents told Discord, and shows how everything is set up; the agents sync the stacks listed for it on their own. It has not run on a real host yet. [The plan](docs/PLAN.md) has the design decisions and the milestones.
-
-## What it will do
+## What it does
 
 - Reads one Git repository that already holds the Compose files, with one directory per host and one per stack in it. Each stack on each host becomes an application, the way Argo CD turns a directory into one.
 - Shows whether each application matches Git (Synced or OutOfSync) and how its containers run (Healthy, Progressing, Degraded or Missing).
@@ -21,11 +18,13 @@
 - Judges containers without a health check by how long they keep running, whether they restart, and how they exit.
 - Runs a small agent on each Docker host and a server that holds the web UI. The server keeps no state of its own: what to deploy lives in Git, and the deploy history lives with the agents, so a second server can run next to the first. Each agent sends its own Discord messages.
 
+[The plan](docs/PLAN.md) has the design decisions and the reasons for them.
+
 ## How it works
 
 ```mermaid
 flowchart TB
-    you(["You"])
+    user(["User"])
     repo[("Git repository")]
     server["mizusaki<br/>web UI"]
 
@@ -37,8 +36,8 @@ flowchart TB
         containers["Containers"]
     end
 
-    you -- "commit" --> repo
-    you -- "look, sync" --> server
+    user -- "commit" --> repo
+    user -- "look, sync" --> server
     repo -- "fetched every 3 minutes" --> agent
     server -- "status, syncs" --> agent
     agent -- "written in a sync only" --> clone
@@ -47,7 +46,7 @@ flowchart TB
     link -- "docker compose up -d" --> containers
 ```
 
-1. You push a commit. Each agent fetches it into a copy of its own (`/data`), read-only, and compares that with the checkout, and the checkout with the containers that run.
+1. A user pushes a commit. Each agent fetches it into a copy of its own (`/data`), read-only, and compares that with the checkout, and the checkout with the containers that run.
 2. A stack that differs shows as OutOfSync in the web UI, with the commits and the diff. Nothing on the host has changed yet.
 3. A sync moves the checkout forward and runs `docker compose up -d` with the host's own Compose, then makes again the services whose mounted files changed. Someone starts it from the web UI, or the agent does for a stack listed under `auto`.
 4. The agent keeps what the sync did, and tells Discord of an automatic sync that changed something and of any that failed.
@@ -56,7 +55,7 @@ Docker has no store for configuration, as Kubernetes has for ConfigMaps, so the 
 
 ## With hikifune
 
-mizusaki is meant to run next to [hikifune](https://github.com/dor1a/hikifune), which updates container images. They split the work the way a harbor does:
+mizusaki runs next to [hikifune](https://github.com/dor1a/hikifune), which updates container images. They split the work the way a harbor does:
 
 | | mizusaki | hikifune |
 | -- | -- | -- |
@@ -66,7 +65,94 @@ mizusaki is meant to run next to [hikifune](https://github.com/dor1a/hikifune), 
 
 A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
-## What works now
+## Install
+
+The examples are for a host `web1` and use the 0.1.0 images, `ghcr.io/dor1a/mizusaki:0.1.0` and `ghcr.io/dor1a/mizusaki-agent:0.1.0`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
+
+### 1. The host
+
+The repository has a directory for each host, and in it one for each stack: `web1/50-apps/docker-compose.yml`. Clone it, and link the directory of this host to the path you bring stacks up from:
+
+```sh
+git clone git@github.com:you/compose.git /docker/gitops
+ln -s gitops/web1 /docker/compose
+```
+
+Bring every stack up from `/docker/compose` before the agent starts. Compose hashes that path, so a stack brought up from another one shows as OutOfSync.
+
+The agent reaches Docker through a socket proxy, here [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) on `127.0.0.1:2375` with `POST`, `CONTAINERS`, `IMAGES`, `INFO`, `NETWORKS`, `SYSTEM` and `VOLUMES` allowed besides its defaults. The host's Compose plugin has to be 5.5 or newer.
+
+### 2. The agent
+
+In a directory of its own, as the user who owns the clone:
+
+```sh
+mkdir data ssh
+openssl rand -hex 32      # MIZUSAKI_AGENT_TOKEN
+```
+
+Put a key that can only read the repository in `ssh` as `id_ed25519`, such as a deploy key, with a `known_hosts` that has the Git server.
+
+```yaml
+services:
+  mizusaki-agent:
+    image: ghcr.io/dor1a/mizusaki-agent:0.1.0
+    restart: unless-stopped
+    network_mode: host
+    labels:
+      mizusaki.files: ignore
+    user: "1000:1000"
+    read_only: true
+    environment:
+      DOCKER_HOST: tcp://127.0.0.1:2375
+      MIZUSAKI_AGENT_LISTEN: 192.0.2.1:7788
+      MIZUSAKI_AGENT_TOKEN: ${MIZUSAKI_AGENT_TOKEN}
+      MIZUSAKI_AGENT_DIR: /docker/compose
+      MIZUSAKI_AGENT_CLONE_DIR: /docker/gitops/web1
+      MIZUSAKI_AGENT_REPO: git@github.com:you/compose.git
+    volumes:
+      - /docker/gitops:/docker/gitops
+      - /docker/gitops/web1:/docker/compose
+      - /usr/libexec/docker/cli-plugins/docker-compose:/usr/libexec/docker/cli-plugins/docker-compose:ro
+      - /etc/passwd:/etc/passwd:ro
+      - ./ssh:/home/you/.ssh:ro
+      - ./data:/data
+```
+
+- `user` is the owner of the clone, so the files a sync writes keep their owner. SSH looks that user up in `/etc/passwd`.
+- The label keeps the agent from showing as OutOfSync after its own syncs: it mounts the checkout, and reads it anew every time.
+- The agent listens on an address only the server reaches, such as one of a VPN. Its API takes requests with the token alone and leaves encryption to the network.
+- A named volume for `/data` needs `nocopy: true`. Without it Docker gives an empty one the owner of the directory in the image, and the agent cannot write to it.
+
+### 3. The server
+
+```yaml
+services:
+  mizusaki:
+    image: ghcr.io/dor1a/mizusaki:0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7787:7787"
+    environment:
+      MIZUSAKI_AGENTS: web1=http://192.0.2.1:7788
+      MIZUSAKI_TOKEN_WEB1: ${MIZUSAKI_TOKEN_WEB1}
+      MIZUSAKI_AUTH: oidc
+      MIZUSAKI_PUBLIC_URL: https://cd.example.com
+      MIZUSAKI_OIDC_ISSUER: https://sso.example.com/application/o/mizusaki/
+      MIZUSAKI_OIDC_CLIENT_ID: mizusaki
+      MIZUSAKI_OIDC_CLIENT_SECRET: ${MIZUSAKI_OIDC_CLIENT_SECRET}
+      MIZUSAKI_SESSION_KEY: ${MIZUSAKI_SESSION_KEY}
+```
+
+`MIZUSAKI_TOKEN_WEB1` is the token of the agent on `web1`. Register `https://cd.example.com/oauth/callback` and `https://cd.example.com/signed-out` at the provider; only members of the group `mizusaki-users` get in.
+
+When the server runs on the same host as an agent, a firewall such as ufw drops what its container sends to the host's own address. Put that agent in a network with the server and the socket proxy instead of `network_mode: host`, and name them: `DOCKER_HOST: tcp://docker-socket-proxy:2375`, `MIZUSAKI_AGENT_LISTEN: :7788` and `MIZUSAKI_AGENTS: web1=http://mizusaki-agent:7788`.
+
+### 4. The first syncs
+
+Until the repository has a `.cd/mizusaki.json`, no stack is synced on its own. Look through the web UI first: a stack that shows OutOfSync says why. Then list one stack under `auto`, as below, and the rest once you have seen it work.
+
+## Using it
 
 The server asks the agent on each host and shows every stack: whether it matches Git, how its containers run, and why not if so. A change shows once it is in Git, before anyone pulls it, with its commits and the diff. Agents fetch into a copy of their own, so the checkout and the containers stay as they are until someone syncs.
 

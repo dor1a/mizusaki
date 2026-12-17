@@ -1,6 +1,6 @@
 # Plan
 
-Draft. M0 to M5 are built and run on one machine (`make local`): the web UI shows the state of every host's stacks and what each service is wired to, and syncs one by hand, lists what the agents told Discord and shows how everything is set up; the agents sync the stacks listed for it on their own and send Discord messages. The web UI in the shape of Argo CD is built up to U4. Next is M6, the release candidate on real hosts, which is designed but not deployed. [How it works](../README.md#how-it-works) in the README has the picture of the whole. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
+M0 to M6 are done: the server and its agents run on real hosts since 0.1.0, and the first stacks are synced on their own. The web UI in the shape of Argo CD is built up to U4. [How it works](../README.md#how-it-works) in the README has the picture of the whole. Each item below is marked as decided, proposed or open. Proposed items are the starting point for development and can still change.
 
 ## Why
 
@@ -309,6 +309,25 @@ M6 is done when:
 5. A commit pushed while the window is closed is synced once it opens.
 6. The rest of web2 is synced by hand from the web UI, then web1.
 7. No panel, log line or Discord message holds a value from an `.env` file.
+
+How each went with 0.1.0-rc.2:
+
+| | Seen |
+| -- | -- |
+| 1 | The server and both agents ran `0.1.0-rc.2` |
+| 2 | Every stack Synced but two, each with a service whose mounted file had changed since it started |
+| 3 | A member got in. There was no second account to try, so the refusal was seen against a stand-in provider only: 403, with the page that says no access |
+| 4 | The commit was synced 1 minute 46 seconds after it was pushed, and the sync took 13 seconds. The revert commit went the same way, with item 5. Discord got both messages |
+| 5 | A commit pushed at 11:43 with a window closed until 12:00 showed as OutOfSync and was left alone, and its sync ran at 12:01. A sync of another stack by hand had moved the checkout at 12:00, so what was left for the automatic one was the container |
+| 6 | The one stack left on web2 and six on web1 were synced from the web UI. Six of the seven had nothing to change and kept their containers, and one made again the service whose mounted file had changed |
+| 7 | 44 values from the `.env` files of both hosts, looked for in every answer of the agents' API, the logs and the files they keep, and found nowhere |
+
+What the first hosts taught:
+
+- An empty named volume takes the owner its directory has in the image, so the agent could not write to `/data` until `volume.nocopy` was set.
+- A firewall such as ufw drops what a container sends to its own host's address. The agent beside the server is therefore in the server's network, not in the host's.
+- The agent mounts the checkout, so each sync made it show as OutOfSync itself. It carries `mizusaki.files: ignore` now.
+- `${HOST}` in a Compose file was set only in an interactive shell. The host names are written out now, and `MIZUSAKI_AGENT_COMPOSE_ENV` stays for those who need it.
 
 The third host, a Synology NAS, waits until it is replaced by a plain Linux machine: its Compose is 2.20.1, and a plugin of its own beside the one stacks are brought up with would give every stack another hash.
 
