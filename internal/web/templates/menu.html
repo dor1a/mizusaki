@@ -40,9 +40,17 @@
     {{with .Issuer}}<tr><th scope="row">{{t "Issuer"}}</th><td><code>{{.}}</code></td></tr>{{end}}
     {{with .Group}}<tr><th scope="row">{{t "Allowed group"}}</th><td><code>{{.}}</code></td></tr>{{end}}
     {{with .PublicURL}}<tr><th scope="row">{{t "Address"}}</th><td><code>{{.}}</code></td></tr>{{end}}
-    <tr><th scope="row">{{t "Agents"}}</th><td>{{range .Agents}}<div>{{.Name}} <code>{{.URL}}</code></div>{{end}}</td></tr>
     </tbody>
   </table></div>
+  {{with .Agents}}
+  <h3 class="section-title">{{t "Agents"}}</h3>
+  <div class="table-scroll"><table class="list agents">
+    <thead><tr><th>{{t "Host"}}</th><th>{{t "Address"}}</th></tr></thead>
+    <tbody>{{range .}}
+    <tr><td><a href="#host-{{.Name}}">{{.Name}}</a></td><td><code>{{.URL}}</code></td></tr>{{end}}
+    </tbody>
+  </table></div>
+  {{end}}
 </section>
 {{end}}
 {{range .Shown}}
@@ -81,7 +89,7 @@
   {{range .Auto}}<tr><td>{{t "auto"}}</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>{{end}}
   {{range .Prune}}<tr><td>{{t "prune"}}</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>{{end}}
   {{range .Windows}}<tr><td>{{t "sync window"}}</td><td><code>{{.From}}-{{.To}} {{.Zone}}</code></td><td>{{if .On}}<span class="badge warn">{{t "on now"}}</span>{{else}}<span class="muted">{{t "off now"}}</span>{{end}}</td></tr>{{end}}
-  {{if not (or .Manual .Auto .Prune .Windows)}}<tr><td colspan="3" class="muted">{{t "Nothing set: no application is synced on its own, and any can be synced by hand."}}</td></tr>{{end}}
+  {{if not (or .Manual .Auto .Prune .Windows)}}<tr><td colspan="3" class="muted">{{t "Nothing set: no application is synced on its own, and any can be synced with the Sync button."}}</td></tr>{{end}}
   </tbody>
 </table></div>
 {{end}}{{end}}

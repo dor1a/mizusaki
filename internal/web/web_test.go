@@ -228,7 +228,7 @@ func TestPages(t *testing.T) {
 			// The rows.
 			`<a href="/apps/up/50-apps">50-apps</a>`, "the last sync failed", "1 file changed in Git, not on the host yet", "a: configuration differs", "and 3 more",
 			"new in Git, not on the host yet", "no value for HOST", `&#43;1 not in Git`, "<code>bbbbbbb</code> <span class=\"muted small\" title=\"fix: &lt;i&gt;y&lt;/i&gt;\">fix: &lt;i&gt;y&lt;/i&gt;</span>",
-			"1h ago", "Failed by Ann", ">prune<", ">by hand<", "Automatic sync paused by Ann 1h ago", ">Paused<", "never synced",
+			"1h ago", "Failed by Ann", ">prune<", ">manual<", "Automatic sync paused by Ann 1h ago", ">Paused<", "never synced",
 			// The summary, the tip of Git and the sidebar, out of band.
 			`id="cards" hx-swap-oob="true"`, `<div class="big">4</div>`, "5 services on 1 host", "1 host not answering", `Needs a look <span class="badge bad">3</span>`,
 			`href="/?sync=OutOfSync" data-f="sync" data-v="OutOfSync" class=""><span class="sw k-warn"></span>OutOfSync <b>2</b>`,
@@ -292,7 +292,7 @@ func TestPages(t *testing.T) {
 		{"/notifications/up", 200, []string{"3 messages", `href="/apps/up/50-apps">h1/50-apps synced &lt;b&gt;</a>`, "<br><code>abc1234</code> fix _x_ (Ann)", "automatic sync",
 			`class="badge good">sent`, `class="badge bad">not sent`, "Discord answered 500", `class="message warn"`, "waiting", "1m ago"}, []string{"<b>", `\_`, "Discord off"}},
 		{"/notifications/down", 200, []string{"the agent cannot be reached"}, []string{"message"}},
-		{"/settings", 200, []string{`href="/settings" aria-current="page"`, "none: anyone who reaches", `hx-get="/settings/up"`, "up <code>http://127.0.0.1"}, nil},
+		{"/settings", 200, []string{`href="/settings" aria-current="page"`, "none: anyone who reaches", `hx-get="/settings/up"`, `<a href="#host-up">up</a></td><td><code>http://127.0.0.1`}, nil},
 		{"/settings/up", 200, []string{"follows <code>main</code>", "every 1m0s", "Compose 5.0.1", "<code>.cd/mizusaki.json</code> at <code>abcdef1</code>", "<code>*/10-*</code>",
 			"<code>10-edge</code>", "<code>up/90-*</code>", "on now", "the <code>.env</code> in each application", "https://cd.example.com/apps/up"}, nil},
 		{"/settings/down", 200, []string{"the agent cannot be reached"}, []string{"follows"}},
@@ -368,7 +368,7 @@ func TestSettingsSignIn(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.settings(w, httptest.NewRequest("GET", "/settings", nil))
 	body := w.Body.String()
-	for _, want := range []string{`Issuer</th><td><code>https://id.example.com/app</code>`, `Allowed group</th><td><code>admins</code>`, "<code>https://m.example.com</code>", "up <code>http://192.0.2.1:7788</code>"} {
+	for _, want := range []string{`Issuer</th><td><code>https://id.example.com/app</code>`, `Allowed group</th><td><code>admins</code>`, "<code>https://m.example.com</code>", "<a href=\"#host-up\">up</a></td><td><code>http://192.0.2.1:7788</code>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q", want)
 		}
@@ -469,10 +469,10 @@ func TestSync(t *testing.T) {
 	if !strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, `data-node="op"`) {
 		t.Errorf("no sync button: %s", st)
 	}
-	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, "synced by hand only") {
+	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, "is manual (.cd/mizusaki.json)") {
 		t.Errorf("a manual application: %s", st)
 	}
-	if host := body(get(h, "/list")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">by hand<") {
+	if host := body(get(h, "/list")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">manual<") {
 		t.Errorf("host page: %s", host)
 	}
 
@@ -708,7 +708,7 @@ func TestSyncPanel(t *testing.T) {
 	if strings.Contains(one, `value="b" checked`) {
 		t.Errorf("b is ticked in the panel for a: %s", one)
 	}
-	if manual := body(get(h, "/apps/up/10-edge/node?key=sync")); !strings.Contains(manual, "synced by hand only") || strings.Contains(manual, "<form") {
+	if manual := body(get(h, "/apps/up/10-edge/node?key=sync")); !strings.Contains(manual, "is manual (.cd/mizusaki.json)") || strings.Contains(manual, "<form") {
 		t.Errorf("the panel of a manual application: %s", manual)
 	}
 

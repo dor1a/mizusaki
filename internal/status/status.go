@@ -107,7 +107,7 @@ type Stack struct {
 	// New is set for a stack that is in Git only: the checkout does not have
 	// it yet.
 	New bool `json:"new,omitempty"`
-	// Manual is set for a stack that is synced by hand only (R32).
+	// Manual is set for a stack that is manual, brought up on the host by a person (R32).
 	Manual bool `json:"manual,omitempty"`
 	// Auto is set for a stack the host syncs on its own (R36), and Prune for
 	// one whose syncs remove the containers of services gone from Git (R39).

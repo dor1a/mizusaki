@@ -29,7 +29,8 @@ const SettingsFile = ".cd/mizusaki.json"
 // Settings are what the repository says about the stacks.
 type Settings struct {
 	// Manual are patterns of <host directory>/<stack> for the stacks that are
-	// synced by hand only (R32), matched as path.Match does.
+	// manual, brought up on the host by a person (R32), matched as
+	// path.Match does.
 	Manual []string `json:"manual"`
 	// Auto are the stacks the host syncs on its own after each fetch (R36).
 	Auto []string `json:"auto"`
@@ -121,7 +122,7 @@ func parseSettings(data []byte) (Settings, error) {
 }
 
 // IsManual reports whether the stack in the host's directory at prefix (as
-// git.Checkout has it) is synced by hand only.
+// git.Checkout has it) is manual, brought up on the host by a person.
 func (s Settings) IsManual(prefix, stack string) bool {
 	return matches(s.Manual, prefix, stack)
 }

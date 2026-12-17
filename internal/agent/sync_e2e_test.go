@@ -230,7 +230,7 @@ func TestE2ESync(t *testing.T) {
 	if st := stack(report(), "50-apps"); !st.Manual {
 		t.Errorf("manual: %+v", st)
 	}
-	if run = sync("manual", http.StatusConflict); !strings.Contains(run.Err, "synced by hand only") {
+	if run = sync("manual", http.StatusConflict); !strings.Contains(run.Err, "is manual (") {
 		t.Errorf("manual: %q", run.Err)
 	}
 	someone("echo '{\"manual\": [\"h1/[\"]}' > ../.cd/mizusaki.json")
@@ -242,7 +242,7 @@ func TestE2ESync(t *testing.T) {
 	// sync stops before it touches the checkout.
 	at := checkout()
 	inGit("mkdir -p ../.cd && echo '{\"manual\": [\"h1/50-apps\"]}' > ../.cd/mizusaki.json")
-	if run = sync("made manual by the fetch", http.StatusAccepted); run.Result != history.Failed || !strings.Contains(run.Err, "synced by hand only") || checkout() != at {
+	if run = sync("made manual by the fetch", http.StatusAccepted); run.Result != history.Failed || !strings.Contains(run.Err, "is manual (") || checkout() != at {
 		t.Errorf("made manual by the fetch: %+v", run)
 	}
 	someone("git rm -q ../.cd/mizusaki.json")

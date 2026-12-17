@@ -44,7 +44,7 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 	}
 	switch {
 	case st.Manual:
-		root.Tags = append(root.Tags, nodeTag{Text: ui("by hand")})
+		root.Tags = append(root.Tags, nodeTag{Text: ui("manual")})
 	case st.Paused != nil:
 		root.Tags = append(root.Tags, nodeTag{Text: ui("paused"), Class: "warn"})
 	case st.Auto:

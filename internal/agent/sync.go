@@ -72,7 +72,7 @@ func (a *Agent) check(ctx context.Context, r protocol.Report, stack string) erro
 		return fmt.Errorf("the settings in Git cannot be read, so no stack is synced until they are fixed: %s", r.Settings)
 	}
 	if r.Stacks[i].Manual {
-		return fmt.Errorf("%s is synced by hand only (%s)", stack, SettingsFile)
+		return fmt.Errorf("%s is manual (%s): bring it up on the host", stack, SettingsFile)
 	}
 	if n := r.Checkout.Changed; n == 1 {
 		return errors.New("the checkout has 1 tracked file changed and not committed; commit it or undo it first")
@@ -337,7 +337,7 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncReq
 			return "", p.end(fmt.Errorf("the settings in Git cannot be read, so no stack is synced until they are fixed: %w", err))
 		}
 		if settings.IsManual(c.Prefix, run.Stack) {
-			return "", p.end(fmt.Errorf("%s is synced by hand only (%s)", run.Stack, SettingsFile))
+			return "", p.end(fmt.Errorf("%s is manual (%s): bring it up on the host", run.Stack, SettingsFile))
 		}
 		if run.Auto && !settings.IsAuto(c.Prefix, run.Stack) {
 			return "", p.end(fmt.Errorf("%s is no longer synced on its own (%s)", run.Stack, SettingsFile))

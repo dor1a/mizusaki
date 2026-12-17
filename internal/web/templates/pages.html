@@ -216,7 +216,7 @@
 {{define "auto" -}}
 {{if eq .AutoKey "Paused"}}<span class="warn-text" title="{{tf "Automatic sync paused by %s %s" .Paused.User (ago .Paused.At)}}">{{t "Paused"}}</span>
 {{- else if eq .AutoKey "On"}}<span title="{{t "Synced on its own after each fetch"}}">{{t "On"}}</span>
-{{- else}}{{t "Off"}}{{if .Manual}} <span class="tag" title="{{t "Synced by hand only (.cd/mizusaki.json)"}}">{{t "by hand"}}</span>{{end}}{{end}}
+{{- else}}{{t "Off"}}{{if .Manual}} <span class="tag" title="{{t "Brought up on the host, not synced from here (.cd/mizusaki.json)"}}">{{t "manual"}}</span>{{end}}{{end}}
 {{- if .Prune}} <span class="tag" title="{{t "A sync removes the containers of services gone from Git"}}">{{t "prune"}}</span>{{end}}
 {{- end}}
 
@@ -316,7 +316,7 @@
     <h3>{{t "Sync status"}}</h3>
     <div class="main">{{if .Syncing}}{{template "sicon" "Syncing"}}{{t "Syncing"}}{{else}}{{template "sicon" (print .Stack.Sync)}}{{.Stack.Sync}}{{end}}</div>
     <p>{{with .Report.Source}}{{if .Commit}}{{if eq $.Stack.Sync "Synced"}}{{t "to"}}{{else}}{{t "from"}}{{end}} {{.Branch}} (<code>{{short .Commit}}</code>){{else}}{{tf "%s, not fetched yet" .Branch}}{{end}}{{else}}{{t "checkout"}} <code>{{short .Report.Checkout.Commit}}</code>{{t ", Git is not followed"}}{{end}}</p>
-    <p>{{if .Stack.Manual}}{{t "Synced by hand only."}}{{else if .Stack.Paused}}{{tf "Automatic sync paused by %s" .Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.{{else if .Stack.Auto}}{{t "Automatic sync is on"}}{{with .Report.Window}}{{tf ", except in the sync window %s that is on now" .}}{{end}}.{{else}}{{t "Automatic sync is off."}}{{end}}{{if .Stack.Prune}} {{t "Prune is on."}}{{end}}</p>
+    <p>{{if .Stack.Manual}}{{t "Manual: brought up on the host, not synced from here."}}{{else if .Stack.Paused}}{{tf "Automatic sync paused by %s" .Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.{{else if .Stack.Auto}}{{t "Automatic sync is on"}}{{with .Report.Window}}{{tf ", except in the sync window %s that is on now" .}}{{end}}.{{else}}{{t "Automatic sync is off."}}{{end}}{{if .Stack.Prune}} {{t "Prune is on."}}{{end}}</p>
     {{template "commit" .Tip}}
   </div>
   <div>
@@ -331,7 +331,7 @@
   </div>
 </div>
 <div class="actions toolbar">
-  {{if .Stack.Manual}}<span class="muted small">{{t "This application is synced by hand only (.cd/mizusaki.json)."}}</span>
+  {{if .Stack.Manual}}<span class="muted small">{{t "This application is manual (.cd/mizusaki.json): bring it up on the host."}}</span>
   {{else if .Report.Syncing}}<span class="chip busy">{{if eq .Report.Syncing.Stack .Stack.Name}}{{tf "Syncing, asked by %s" .Report.Syncing.User}}{{else}}{{tf "%s is syncing %s" .Host .Report.Syncing.Stack}}{{end}}</span>
   {{else if not .Report.Settings}}<button type="button" class="btn primary" data-node="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>{{t "Sync"}}</button>
   {{end}}
@@ -415,7 +415,7 @@
   <div class="table-scroll"><table class="list facts"><tbody>
   <tr><th scope="row">{{t "Sync"}}</th><td>{{template "st-sync" (print .Stack.Sync)}}</td></tr>
   <tr><th scope="row">{{t "Health"}}</th><td>{{with .Stack.Health}}{{template "st-health" .}}{{else}}<span class="muted">{{t "not known"}}</span>{{end}}</td></tr>
-  <tr><th scope="row">{{t "Synced by"}}</th><td>{{if .Stack.Manual}}{{t "hand only"}}{{else if .Stack.Auto}}{{t "itself after each fetch"}}{{if .Stack.Paused}}{{tf ", paused by %s" .Stack.Paused.User}}{{end}}{{else}}{{t "hand"}}{{end}}{{if .Stack.Prune}}{{t ", with prune"}}{{end}}</td></tr>
+  <tr><th scope="row">{{t "Synced by"}}</th><td>{{if .Stack.Manual}}{{t "a person, on the host"}}{{else if .Stack.Auto}}{{t "itself after each fetch"}}{{if .Stack.Paused}}{{tf ", paused by %s" .Stack.Paused.User}}{{end}}{{else}}{{t "the Sync button"}}{{end}}{{if .Stack.Prune}}{{t ", with prune"}}{{end}}</td></tr>
   <tr><th scope="row">{{t "Where"}}</th><td>{{template "where" .Report}}</td></tr>
   <tr><th scope="row">{{t "Services"}}</th><td>{{len .Stack.Services}}{{with .Stack.Orphans}}{{tf ", and %s of no service" (many (len .) "container")}}{{end}}</td></tr>
   </tbody></table></div>

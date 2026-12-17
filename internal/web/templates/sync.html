@@ -24,7 +24,7 @@
 </div>
 <div class="drawer-body" data-poll="0">
 {{if .Err}}<p class="msg bad">{{t .Err}}</p>
-{{else if .Stack.Manual}}<p class="msg">{{tf "%s is synced by hand only (.cd/mizusaki.json)." .App}}</p>
+{{else if .Stack.Manual}}<p class="msg">{{tf "%s is manual (.cd/mizusaki.json): bring it up on the host." .App}}</p>
 {{else if .Report.Settings}}<p class="msg bad">{{tf "No application here can be synced until the settings in Git are fixed: %s" .Report.Settings}}</p>
 {{else}}
 <form class="sync-form" hx-post="/apps/{{seg .Host}}/{{seg .App}}/sync" hx-target="#drawer-content" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
