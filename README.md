@@ -67,7 +67,7 @@ A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
 ## Install
 
-The examples are for a host `web1` and use the 0.1.1 images, `ghcr.io/dor1a/mizusaki:0.1.1` and `ghcr.io/dor1a/mizusaki-agent:0.1.1`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
+The examples are for a host `web1` and use the 0.1.2 images, `ghcr.io/dor1a/mizusaki:0.1.2` and `ghcr.io/dor1a/mizusaki-agent:0.1.2`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
 
 ### 1. The host
 
@@ -96,11 +96,12 @@ Put a key that can only read the repository in `ssh` as `id_ed25519`, such as a 
 ```yaml
 services:
   mizusaki-agent:
-    image: ghcr.io/dor1a/mizusaki-agent:0.1.1
+    image: ghcr.io/dor1a/mizusaki-agent:0.1.2
     restart: unless-stopped
     network_mode: host
     labels:
       mizusaki.files: ignore
+      mizusaki.protected: "true"
     user: "1000:1000"
     read_only: true
     environment:
@@ -129,7 +130,7 @@ services:
 ```yaml
 services:
   mizusaki:
-    image: ghcr.io/dor1a/mizusaki:0.1.1
+    image: ghcr.io/dor1a/mizusaki:0.1.2
     restart: unless-stopped
     ports:
       - "127.0.0.1:7787:7787"
@@ -164,11 +165,11 @@ History and rollback lists the syncs the agent keeps for an application, the las
 
 The globe menu at the top right switches the web UI between English and Korean, and a cookie keeps the choice. Discord messages, the API and the logs stay in English.
 
-Stacks that stay manual, such as the VPN and the agents themselves, are listed in `.cd/mizusaki.json` at the top of the repository:
+The settings of the stacks are in `.cd/mizusaki.json` at the top of the repository. `manual` lists those that only a person on the host brings up:
 
 ```json
 {
-  "manual": ["*/00-host", "*/02-socket"],
+  "manual": ["*/20-datastore"],
   "auto": ["web1/*"],
   "prune": ["web1/50-apps"],
   "windows": [{"from": "00:50", "to": "01:30", "zone": "Asia/Seoul"}]
@@ -229,6 +230,8 @@ docker run --rm --network host --user "$(id -u):$(id -g)" \
 ```
 
 Here `/docker/compose` is a symlink to the host's directory in the clone, and Docker is reached through a socket proxy. Another path or another version of Compose gives the same stack another configuration hash, and everything would look OutOfSync ([why](docs/PLAN.md#what-the-hash-depends-on)). The command exits with 1 when a stack's status cannot be worked out, and with 0 otherwise, OutOfSync or not.
+
+A service that a sync runs through carries the label `mizusaki.protected: "true"`: the agent itself, the Docker socket proxy and the VPN. An agent that replaced its own container would stop halfway. No sync touches such a service, whether it is automatic, forced or with prune, and the others in its stack sync as usual. A stack with every service protected is manual. A change to a protected service shows as OutOfSync until a person runs `docker compose up -d` on the host, and that is also how it comes back when its container is gone. The label of a container that runs counts as well, so taking the label out of Git takes such a run too. Compose removes all the containers of services gone from Git or none, so prune removes none while a protected one is among them.
 
 A service that reads its mounted files again by itself can carry the label `mizusaki.files: ignore`, so that a change to them does not make it OutOfSync. The resource tree leaves them out, and the service's panel still lists the mount.
 

@@ -503,6 +503,8 @@ hr.part { margin: 30px -28px 26px; border: 0; border-top: 1px solid var(--line);
 .pick { list-style: none; margin: 0 0 8px; padding: 4px 0; border: 1px solid var(--line); border-radius: 12px; max-height: 260px; overflow: auto; }
 .pick label { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; }
 .pick label:hover { background: var(--panel-2); }
+.pick label.off { cursor: default; color: var(--muted); }
+.pick label.off:hover { background: none; }
 .form-actions { display: flex; gap: 8px; margin-top: 18px; }
 .warn-text { color: color-mix(in srgb, var(--warn) 80%, var(--text)); font-weight: 650; }
 ul.plain { margin: 6px 0 12px; padding-left: 18px; }

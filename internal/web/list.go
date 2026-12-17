@@ -144,7 +144,7 @@ func newListApp(host string, st status.Stack, r protocol.Report) listApp {
 	if a.HealthKey == "" {
 		a.HealthKey = unknown
 	}
-	if st.Auto {
+	if st.Auto && !st.OnHost() {
 		a.AutoKey = autoOn
 		if st.Paused != nil {
 			a.AutoKey = autoPaused
@@ -153,7 +153,7 @@ func newListApp(host string, st status.Stack, r protocol.Report) listApp {
 	a.Look = st.Sync != status.Synced || (st.Health != status.Healthy && st.Health != status.Completed) ||
 		(st.Last != nil && st.Last.Result == history.Failed)
 	a.Syncing = r.Syncing != nil && r.Syncing.Stack == st.Name
-	a.CanSync = !st.Manual && r.Settings == ""
+	a.CanSync = !st.OnHost() && r.Settings == ""
 	if src := r.Source; src != nil && src.Commit != "" {
 		a.Branch, a.Tip = src.Branch, src.Commit
 	}

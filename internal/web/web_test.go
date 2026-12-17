@@ -469,7 +469,7 @@ func TestSync(t *testing.T) {
 	if !strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, `data-node="op"`) {
 		t.Errorf("no sync button: %s", st)
 	}
-	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, "is manual (.cd/mizusaki.json)") {
+	if st := body(get(h, "/apps/up/10-edge/status")); strings.Contains(st, `data-node="sync"`) || !strings.Contains(st, "is manual: bring it up on the host") {
 		t.Errorf("a manual application: %s", st)
 	}
 	if host := body(get(h, "/list")); !strings.Contains(host, "the last sync failed: `docker compose -f ./50-apps/docker-compose.yml up -d` exited with code 1") || !strings.Contains(host, ">manual<") {
@@ -708,7 +708,7 @@ func TestSyncPanel(t *testing.T) {
 	if strings.Contains(one, `value="b" checked`) {
 		t.Errorf("b is ticked in the panel for a: %s", one)
 	}
-	if manual := body(get(h, "/apps/up/10-edge/node?key=sync")); !strings.Contains(manual, "is manual (.cd/mizusaki.json)") || strings.Contains(manual, "<form") {
+	if manual := body(get(h, "/apps/up/10-edge/node?key=sync")); !strings.Contains(manual, "is manual: bring it up on the host") || strings.Contains(manual, "<form") {
 		t.Errorf("the panel of a manual application: %s", manual)
 	}
 
@@ -825,4 +825,86 @@ func TestSyncPanel(t *testing.T) {
 	svc := body(get(h, "/apps/up/50-apps/node?key=svc/web"))
 	has("a service's tabs", svc, `data-subtab="Live"`, `data-subpane="Desired" hidden`, "image: app:${TAG}", `<span class="del">-    image: app:1`, "<code>h/50-apps/docker-compose.yml</code>",
 		"<code>50-apps/docker-compose.yml</code> at <code>bbbbbbb</code>", "web-2", "not known")
+}
+
+// A protected service (R58) shows as such, and the panel of a sync of all
+// does not offer it.
+func TestProtected(t *testing.T) {
+	h := pages(t, nil)
+	edit = func(r *protocol.Report) {
+		r.Stacks[0].Manual, r.Stacks[0].Auto = false, true
+		for i := range r.Stacks[0].Services {
+			r.Stacks[0].Services[i].Protected = true
+		}
+		r.Stacks[1].Services[1].Protected = true
+	}
+	editPlan = func(p *protocol.Plan) { p.Services[1].Protected = true }
+	body := func(path string) string { return get(h, path).Body.String() }
+
+	panel := body("/apps/up/50-apps/node?key=sync")
+	for _, want := range []string{`<input type="checkbox" disabled>`, `<span>b</span> <span class="tag">protected</span>`, `value="a" data-out="1" checked`, `value="c" data-out="1" checked`} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("the panel has no %q: %s", want, panel)
+		}
+	}
+	if strings.Contains(panel, `value="b"`) || strings.Contains(panel, "Only the chosen services are synced.") {
+		t.Errorf("the panel offers b, or says that some are left out: %s", panel)
+	}
+	// All that the panel offers is a sync of all.
+	postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&shown=a&shown=c&services=a&services=c")
+	if len(asked) != 1 || len(asked[0].Services) != 0 {
+		t.Errorf("asked %+v", asked)
+	}
+	if w := postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&dry_run=1&shown=a&shown=c&services=a&services=c"); !strings.Contains(w.Body.String(), "leave it: protected") {
+		t.Errorf("dry run: %s", w.Body.String())
+	}
+	before := edit
+	edit = func(r *protocol.Report) { before(r); r.Stacks[1].Services[1].Name = "web" }
+	if node := body("/apps/up/50-apps/node?key=svc/web"); strings.Contains(node, `data-node="sync/web"`) || !strings.Contains(node, ">protected</span>") {
+		t.Errorf("the panel of web: %s", node)
+	}
+	edit = before
+	// With every service protected, the application is manual.
+	if st := body("/apps/up/10-edge/status"); strings.Contains(st, `data-node="sync"`) || strings.Contains(st, "/pause") || !strings.Contains(st, "is manual: bring it up on the host") {
+		t.Errorf("protected whole: %s", st)
+	}
+	s := &Server{now: func() time.Time { return now }}
+	r := report()
+	edit(&r)
+	var tags []string
+	for _, n := range s.tree(appView{Stack: r.Stacks[1]}, nil) {
+		for _, tag := range n.Tags {
+			if tag.Text == "protected" {
+				tags = append(tags, n.Key)
+			}
+		}
+	}
+	if !slices.Equal(tags, []string{"svc/b"}) {
+		t.Errorf("the tree tags %v", tags)
+	}
+
+	// The lists say so too, and a stack protected whole is not automatic.
+	if list := body("/apps/up/50-apps/status"); !strings.Contains(list, `data-node="svc/b">b</a> <span class="tag"`) || strings.Contains(list, `data-node="svc/a">a</a> <span class="tag"`) {
+		t.Errorf("the list of services: %s", list)
+	}
+	// The map shows it dimmed, as what the filter leaves out.
+	if on := body("/list?auto=On"); !strings.Contains(on, ` dim" href="/apps/up/10-edge"`) || strings.Count(on, `"/apps/up/10-edge"`) != 1 {
+		t.Errorf("10-edge is listed as automatic: %s", on)
+	}
+
+	// A protected container that Git dropped: prune is off in the panel, and
+	// asking for it says why it is refused in place of a question.
+	edit = func(r *protocol.Report) { r.Stacks[1].Orphans[0].Protected = true }
+	editPlan = func(p *protocol.Plan) { p.Refused = "prune would remove former-1, protected" }
+	if panel := body("/apps/up/50-apps/node?key=sync"); strings.Contains(panel, `name="prune" value="1" checked`) {
+		t.Errorf("prune is ticked: %s", panel)
+	}
+	asked = nil
+	w := postForm(h, "/apps/up/50-apps/sync", "same-origin", "panel=1&prune=1&shown=a&services=a").Body.String()
+	if !strings.Contains(w, "Refused: prune would remove former-1, protected") || strings.Contains(w, `name="confirm"`) || len(asked) != 1 || !asked[0].DryRun {
+		t.Errorf("prune asked for: %s, asked %+v", w, asked)
+	}
+	if node := body("/apps/up/50-apps/node?key=orphan/0123456789ab"); !strings.Contains(node, "Prune removes nothing of this application while") {
+		t.Errorf("the panel of the container: %s", node)
+	}
 }

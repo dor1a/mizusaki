@@ -32,6 +32,9 @@ type Container struct {
 	RestartCount  int
 	ExitCode      int
 	StartedAt     time.Time
+	// Labels are all it has. They can hold values from .env files, so they
+	// stay in the agent (R27).
+	Labels map[string]string
 }
 
 // Client runs the docker CLI.
@@ -94,7 +97,7 @@ func parse(data []byte) ([]Container, error) {
 			Project: label("project"), Service: label("service"),
 			Hash: label("config-hash"), WorkingDir: label("project.working_dir"), ComposeVersion: label("version"),
 			State: r.State.Status, RestartPolicy: r.HostConfig.RestartPolicy.Name, RestartCount: r.RestartCount,
-			ExitCode: r.State.ExitCode, StartedAt: r.State.StartedAt,
+			ExitCode: r.State.ExitCode, StartedAt: r.State.StartedAt, Labels: r.Config.Labels,
 		}
 		ct.Number, _ = strconv.Atoi(label("container-number"))
 		// Docker says "none" for a health check that is turned off.

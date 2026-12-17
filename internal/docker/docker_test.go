@@ -33,7 +33,9 @@ func TestContainers(t *testing.T) {
 	}
 	want := []Container{
 		{ID: "abc", Name: "s-web-1", Project: "s", Service: "web", Hash: "h", WorkingDir: "/d/s", ComposeVersion: "5.6.1", State: "running",
-			Health: "healthy", RestartPolicy: "unless-stopped", RestartCount: 2, StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)},
+			Health: "healthy", RestartPolicy: "unless-stopped", RestartCount: 2, StartedAt: time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC),
+			Labels: map[string]string{"com.docker.compose.project": "s", "com.docker.compose.service": "web", "com.docker.compose.config-hash": "h",
+				"com.docker.compose.project.working_dir": "/d/s", "com.docker.compose.version": "5.6.1"}},
 		{ID: "def", Name: "s-off-1", State: "created"},
 	}
 	if !reflect.DeepEqual(got, want) {

@@ -76,12 +76,13 @@ func autoWhy(r protocol.Report) string {
 // wanted reports whether the stack is synced on its own now, its sync aimed
 // at the commit target.
 func wanted(st status.Stack, target string) bool {
-	if !st.Auto || st.Manual || st.Paused != nil || !history.IsName(st.Name) {
+	if !st.Auto || st.OnHost() || st.Paused != nil || !history.IsName(st.Name) {
 		return false
 	}
 	switch {
-	case st.Sync == status.OutOfSync:
-	case st.Sync == status.Synced && st.Prune && len(st.Orphans) > 0:
+	case st.Sync == status.OutOfSync && (st.Pending != nil || st.Drifted()):
+		// What differs in a protected service alone waits for a person (R58).
+	case st.Sync != status.Unknown && st.Prune && st.Prunable():
 	case st.Sync == status.Unknown && st.Pending != nil:
 		// The files on the host cannot be read, and Git has new ones: a commit
 		// that fixes what an earlier one broke.

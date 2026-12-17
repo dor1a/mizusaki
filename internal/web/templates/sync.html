@@ -24,7 +24,7 @@
 </div>
 <div class="drawer-body" data-poll="0">
 {{if .Err}}<p class="msg bad">{{t .Err}}</p>
-{{else if .Stack.Manual}}<p class="msg">{{tf "%s is manual (.cd/mizusaki.json): bring it up on the host." .App}}</p>
+{{else if .Stack.OnHost}}<p class="msg">{{tf "%s is manual: bring it up on the host." .App}}</p>
 {{else if .Report.Settings}}<p class="msg bad">{{tf "No application here can be synced until the settings in Git are fixed: %s" .Report.Settings}}</p>
 {{else}}
 <form class="sync-form" hx-post="/apps/{{seg .Host}}/{{seg .App}}/sync" hx-target="#drawer-content" hx-swap="innerHTML" hx-disabled-elt="find button[type=submit]">
@@ -44,8 +44,9 @@
   {{with .Report.Window}}<p class="muted small">{{tf "The sync window %s is on. It holds back automatic syncs, not this one." .}}</p>{{end}}
   {{if .Stack.Services}}
   <div class="pick-head"><b>{{t "Services"}}</b> <span class="links"><a href="#" data-pick="all">{{t "all"}}</a> / <a href="#" data-pick="out">{{t "out of sync"}}</a> / <a href="#" data-pick="none">{{t "none"}}</a></span></div>
-  <ul class="pick">{{range .Stack.Services}}
-    <li><input type="hidden" name="shown" value="{{.Name}}"><label><input type="checkbox" name="services" value="{{.Name}}"{{if or (ne .Sync "Synced") .Git}} data-out="1"{{end}}{{if $.Chosen .Name}} checked{{end}}> {{template "sicon" (print .Sync)}}<span>{{.Name}}</span>{{if .Git}} <span class="muted small">{{t "changes in Git"}}</span>{{end}}</label></li>{{end}}
+  <ul class="pick">{{range .Stack.Services}}{{if .Protected}}
+    <li><label class="off" title="{{t "No sync touches it, as mizusaki runs through it. Bring it up on the host."}}"><input type="checkbox" disabled> {{template "sicon" (print .Sync)}}<span>{{.Name}}</span> <span class="tag">{{t "protected"}}</span></label></li>{{else}}
+    <li><input type="hidden" name="shown" value="{{.Name}}"><label><input type="checkbox" name="services" value="{{.Name}}"{{if or (ne .Sync "Synced") .Git}} data-out="1"{{end}}{{if $.Chosen .Name}} checked{{end}}> {{template "sicon" (print .Sync)}}<span>{{.Name}}</span>{{if .Git}} <span class="muted small">{{t "changes in Git"}}</span>{{end}}</label></li>{{end}}{{end}}
   </ul>
   <p class="muted small">{{if .Some}}<span class="warn-text">{{t "Only the chosen services are synced."}}</span> {{end}}{{t "A sync of some services leaves the others as they are, and what the chosen ones depend on as well."}}</p>
   {{else}}<p class="muted small">{{tf "The host has no service of %s yet. A sync brings up what Git has." .App}}</p>{{end}}
@@ -108,7 +109,7 @@
 {{end}}
 <h3 class="section-title">{{t "Services"}}</h3>
 {{if .Services}}<div class="table-scroll"><table class="list"><thead><tr><th>{{t "Service"}}</th><th>{{t "A sync would"}}</th><th>{{t "Why"}}</th></tr></thead><tbody>
-{{range .Services}}<tr><td>{{.Name}}</td><td>{{if .Skip}}{{t "leave it: not chosen"}}{{else if .Gone}}{{if $.Plan.Prune}}<b>{{t "remove its containers"}}</b>{{else}}{{t "leave its containers running"}}{{end}}{{else if .New}}<b>{{t "create it"}}</b>{{else if .Recreate}}<b>{{t "recreate it"}}</b>{{else}}{{t "leave it"}}{{end}}</td><td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td></tr>{{end}}
+{{range .Services}}<tr><td>{{.Name}}</td><td>{{if .Skip}}{{t "leave it: not chosen"}}{{else if and .Protected (not .Gone)}}{{t "leave it: protected"}}{{else if .Gone}}{{if $.Plan.Prune}}<b>{{t "remove its containers"}}</b>{{else}}{{t "leave its containers running"}}{{end}}{{else if .New}}<b>{{t "create it"}}</b>{{else if .Recreate}}<b>{{t "recreate it"}}</b>{{else}}{{t "leave it"}}{{end}}</td><td class="notes">{{range .Why}}<div>{{.}}</div>{{end}}</td></tr>{{end}}
 </tbody></table></div>{{else}}<p class="muted">{{t "No service."}}</p>{{end}}
 {{if .Removes}}<h3 class="section-title">{{t "Prune removes"}}</h3><ul class="plain">{{range .Removes}}<li><code>{{.}}</code></li>{{end}}</ul>{{end}}
 {{if .Unsure}}<p class="warn-text">{{t "The files do not tell which services Git no longer has"}}{{if .Prune}}{{t ", so which more containers prune removes is not known"}}{{end}}.</p>{{end}}

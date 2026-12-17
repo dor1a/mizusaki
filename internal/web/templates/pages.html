@@ -216,7 +216,7 @@
 {{define "auto" -}}
 {{if eq .AutoKey "Paused"}}<span class="warn-text" title="{{tf "Automatic sync paused by %s %s" .Paused.User (ago .Paused.At)}}">{{t "Paused"}}</span>
 {{- else if eq .AutoKey "On"}}<span title="{{t "Synced on its own after each fetch"}}">{{t "On"}}</span>
-{{- else}}{{t "Off"}}{{if .Manual}} <span class="tag" title="{{t "Brought up on the host, not synced from here (.cd/mizusaki.json)"}}">{{t "manual"}}</span>{{end}}{{end}}
+{{- else}}{{t "Off"}}{{if .OnHost}} <span class="tag" title="{{t "Brought up on the host, not synced from here"}}">{{t "manual"}}</span>{{end}}{{end}}
 {{- if .Prune}} <span class="tag" title="{{t "A sync removes the containers of services gone from Git"}}">{{t "prune"}}</span>{{end}}
 {{- end}}
 
@@ -316,7 +316,7 @@
     <h3>{{t "Sync status"}}</h3>
     <div class="main">{{if .Syncing}}{{template "sicon" "Syncing"}}{{t "Syncing"}}{{else}}{{template "sicon" (print .Stack.Sync)}}{{.Stack.Sync}}{{end}}</div>
     <p>{{with .Report.Source}}{{if .Commit}}{{if eq $.Stack.Sync "Synced"}}{{t "to"}}{{else}}{{t "from"}}{{end}} {{.Branch}} (<code>{{short .Commit}}</code>){{else}}{{tf "%s, not fetched yet" .Branch}}{{end}}{{else}}{{t "checkout"}} <code>{{short .Report.Checkout.Commit}}</code>{{t ", Git is not followed"}}{{end}}</p>
-    <p>{{if .Stack.Manual}}{{t "Manual: brought up on the host, not synced from here."}}{{else if .Stack.Paused}}{{tf "Automatic sync paused by %s" .Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.{{else if .Stack.Auto}}{{t "Automatic sync is on"}}{{with .Report.Window}}{{tf ", except in the sync window %s that is on now" .}}{{end}}.{{else}}{{t "Automatic sync is off."}}{{end}}{{if .Stack.Prune}} {{t "Prune is on."}}{{end}}</p>
+    <p>{{if .Stack.OnHost}}{{t "Manual: brought up on the host, not synced from here."}}{{else if .Stack.Paused}}{{tf "Automatic sync paused by %s" .Stack.Paused.User}} <span title="{{local .Stack.Paused.At}}">{{ago .Stack.Paused.At}}</span>.{{else if .Stack.Auto}}{{t "Automatic sync is on"}}{{with .Report.Window}}{{tf ", except in the sync window %s that is on now" .}}{{end}}.{{else}}{{t "Automatic sync is off."}}{{end}}{{if .Stack.Prune}} {{t "Prune is on."}}{{end}}</p>
     {{template "commit" .Tip}}
   </div>
   <div>
@@ -331,13 +331,13 @@
   </div>
 </div>
 <div class="actions toolbar">
-  {{if .Stack.Manual}}<span class="muted small">{{t "This application is manual (.cd/mizusaki.json): bring it up on the host."}}</span>
+  {{if .Stack.OnHost}}<span class="muted small">{{t "This application is manual: bring it up on the host."}}</span>
   {{else if .Report.Syncing}}<span class="chip busy">{{if eq .Report.Syncing.Stack .Stack.Name}}{{tf "Syncing, asked by %s" .Report.Syncing.User}}{{else}}{{tf "%s is syncing %s" .Host .Report.Syncing.Stack}}{{end}}</span>
   {{else if not .Report.Settings}}<button type="button" class="btn primary" data-node="sync"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13 5.1M4.5 12a7.5 7.5 0 0 1 13-5.1"/><path d="M17.8 3.6v3.6h-3.6M6.2 20.4v-3.6h3.6"/></svg>{{t "Sync"}}</button>
   {{end}}
   {{if or .Stack.Last .Syncing}}<button type="button" class="btn" data-node="op"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14M5 12h9M5 17.5h11"/></svg>{{t "Sync status"}}</button>{{end}}
   <button type="button" class="btn" data-node="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9M12 8v4.2l2.8 1.8"/></svg>{{t "History and rollback"}}</button>
-  {{if and .Stack.Auto (not .Stack.Manual)}}
+  {{if and .Stack.Auto (not .Stack.OnHost)}}
   {{if .Stack.Paused}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-sync="this:drop" hx-target="#pause-msg" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>{{t "Start automatic sync"}}</button>
   {{else}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-sync="this:drop" hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="{{tf "Pause the automatic sync of %s on %s? It stays paused until someone starts it again, and Sync still works." .Stack.Name .Host}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>{{t "Pause automatic sync"}}</button>
   {{end}}{{end}}
@@ -360,7 +360,7 @@
   <tbody>
   {{range .Stack.Services}}
   <tr data-name="{{.Name}}">
-    <td><div class="name"><a href="?node=svc/{{.Name}}" data-node="svc/{{.Name}}">{{.Name}}</a></div></td>
+    <td><div class="name"><a href="?node=svc/{{.Name}}" data-node="svc/{{.Name}}">{{.Name}}</a>{{if .Protected}} <span class="tag" title="{{t "No sync touches it, as mizusaki runs through it. Bring it up on the host."}}">{{t "protected"}}</span>{{end}}</div></td>
     <td>{{template "st-sync" (print .Sync)}}</td>
     <td>{{template "st-health" .Health}}</td>
     <td class="muted">{{len .Containers}}</td>
@@ -369,7 +369,7 @@
   {{end}}
   {{range .Stack.Orphans}}
   <tr data-name="{{.Service}}">
-    <td><div class="name"><a href="?node=orphan/{{.ID}}" data-node="orphan/{{.ID}}">{{.Service}}</a> <span class="tag warn">{{t "not in Git"}}</span></div></td>
+    <td><div class="name"><a href="?node=orphan/{{.ID}}" data-node="orphan/{{.ID}}">{{.Service}}</a> <span class="tag warn">{{t "not in Git"}}</span>{{if .Protected}} <span class="tag" title="{{t "No sync touches it, as mizusaki runs through it. Bring it up on the host."}}">{{t "protected"}}</span>{{end}}</div></td>
     <td></td>
     <td>{{with .Container.Health}}{{template "st-health" .}}{{end}}</td>
     <td class="muted">1</td>
@@ -404,7 +404,7 @@
     <div class="kindlabel">{{if eq .Kind "app"}}{{t "Application"}}{{else if eq .Kind "svc"}}{{t "Service"}}{{else if eq .Kind "ctr"}}{{tf "Container of %s" .Service.Name}}{{else if eq .Kind "orphan"}}{{t "Container of no service"}}{{else if eq .Kind "file"}}{{if and .Mount .Mount.Dir}}{{t "Directory"}}{{else}}{{t "File"}}{{end}} {{tf "mounted by %s" .Service.Name}}{{end}}</div>
     <h2>{{if .Name}}{{.Name}}{{else}}{{.Key}}{{end}}</h2>
   </div>
-  {{if and (eq .Kind "svc") .SvcStatus (not .Stack.Manual) (not .Report.Settings)}}<button type="button" class="btn small" data-node="sync/{{.Name}}">{{t "Sync"}}</button>{{end}}
+  {{if and (eq .Kind "svc") .SvcStatus}}{{if .SvcStatus.Protected}}<span class="tag" title="{{t "No sync touches it, as mizusaki runs through it. Bring it up on the host."}}">{{t "protected"}}</span>{{else if not (or .Stack.OnHost .Report.Settings)}}<button type="button" class="btn small" data-node="sync/{{.Name}}">{{t "Sync"}}</button>{{end}}{{end}}
   {{template "close-btn"}}
 </div>
 {{if .Err}}<div class="drawer-body"><p class="msg bad">{{t .Err}}</p></div>{{else}}
@@ -415,7 +415,7 @@
   <div class="table-scroll"><table class="list facts"><tbody>
   <tr><th scope="row">{{t "Sync"}}</th><td>{{template "st-sync" (print .Stack.Sync)}}</td></tr>
   <tr><th scope="row">{{t "Health"}}</th><td>{{with .Stack.Health}}{{template "st-health" .}}{{else}}<span class="muted">{{t "not known"}}</span>{{end}}</td></tr>
-  <tr><th scope="row">{{t "Synced by"}}</th><td>{{if .Stack.Manual}}{{t "a person, on the host"}}{{else if .Stack.Auto}}{{t "itself after each fetch"}}{{if .Stack.Paused}}{{tf ", paused by %s" .Stack.Paused.User}}{{end}}{{else}}{{t "the Sync button"}}{{end}}{{if .Stack.Prune}}{{t ", with prune"}}{{end}}</td></tr>
+  <tr><th scope="row">{{t "Synced by"}}</th><td>{{if .Stack.OnHost}}{{t "a person, on the host"}}{{else if .Stack.Auto}}{{t "itself after each fetch"}}{{if .Stack.Paused}}{{tf ", paused by %s" .Stack.Paused.User}}{{end}}{{else}}{{t "the Sync button"}}{{end}}{{if .Stack.Prune}}{{t ", with prune"}}{{end}}</td></tr>
   <tr><th scope="row">{{t "Where"}}</th><td>{{template "where" .Report}}</td></tr>
   <tr><th scope="row">{{t "Services"}}</th><td>{{len .Stack.Services}}{{with .Stack.Orphans}}{{tf ", and %s of no service" (many (len .) "container")}}{{end}}</td></tr>
   </tbody></table></div>
@@ -452,7 +452,7 @@
   {{if not .Container.Started.IsZero}}<tr><th scope="row">{{t "Started"}}</th><td><span title="{{local .Container.Started}}">{{ago .Container.Started}}</span>{{if .Container.Restarts}} {{tf "· restarted %s" (many .Container.Restarts "time")}}{{end}}</td></tr>{{end}}
   </tbody></table></div>{{end}}{{end}}
   {{with .DockerErr}}<p class="msg bad">{{tf "What Docker says of it could not be read: %s" .}}</p>{{end}}
-  <p class="muted small">{{t "Compose leaves it running."}} {{if .Stack.Prune}}{{t "The next sync removes it, as prune is on."}}{{else}}{{t "A sync with prune would remove it."}}{{end}}</p>
+  <p class="muted small">{{t "Compose leaves it running."}} {{if and .Stack.Orphans (not .Stack.Prunable)}}{{t "Prune removes nothing of this application while a protected container is among those. Remove them on the host."}}{{else if .Stack.Prune}}{{t "The next sync removes it, as prune is on."}}{{else}}{{t "A sync with prune would remove it."}}{{end}}</p>
 {{end}}
 </section>
 {{if gt (len $tabs) 1}}

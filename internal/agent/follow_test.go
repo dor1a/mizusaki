@@ -36,8 +36,15 @@ type follower struct {
 	services        map[string][]string    // the services of a stack in its default profiles, when not web alone
 	profiled        map[string][]string    // the services of a stack in its other profiles
 	labels          map[string]string      // the labels of every service, as JSON, when not none
+	own             map[string]string      // the labels of one service, by stack/service, when not as in labels
+	runs            map[string][]fakeCtr   // the containers of a stack, when not one of web
+	asked           func() error           // called each time the containers are listed
 	api             *API
 }
+
+// fakeCtr is a container of service that runs with labels, as JSON pairs, and
+// the hash the files give unless another is set.
+type fakeCtr struct{ id, service, labels, hash string }
 
 func newFollower(t *testing.T) *follower {
 	if _, err := exec.LookPath("git"); err != nil {
@@ -45,7 +52,8 @@ func newFollower(t *testing.T) *follower {
 	}
 	f := &follower{t: t, upstream: filepath.Join(t.TempDir(), "upstream"), clone: filepath.Join(t.TempDir(), "clone"),
 		binds: map[string][]string{}, written: map[string][]string{}, gone: map[string]bool{}, targets: map[string][]string{}, started: map[string][]time.Time{},
-		broken: map[string]bool{}, services: map[string][]string{}, profiled: map[string][]string{}, labels: map[string]string{}}
+		broken: map[string]bool{}, services: map[string][]string{}, profiled: map[string][]string{}, labels: map[string]string{},
+		own: map[string]string{}, runs: map[string][]fakeCtr{}}
 	f.git(t.TempDir(), "init", "-q", "-b", "main", f.upstream)
 	f.commit(f.upstream, map[string]string{"h1/10-edge/docker-compose.yml": "a\n", "h1/50-apps/docker-compose.yml": "a\n", "h1/shared/x": "a\n"})
 	if err := os.Symlink("shared", filepath.Join(f.upstream, "h1/link")); err != nil {
@@ -99,6 +107,8 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 	switch {
 	case slices.Contains(args, "version"):
 		out = "5.7.1\n"
+	case args[0] == "ps" && f.asked != nil && f.asked() != nil:
+		return nil, "no answer", fmt.Errorf("exit status 1")
 	case args[0] == "ps":
 		out = strings.Join(slices.DeleteFunc(slices.Clone(stacks), func(st string) bool { return f.gone[st] }), "\n")
 	case args[0] == "image":
@@ -112,7 +122,22 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 			if len(times) == 0 {
 				times = []time.Time{time.Now().Add(time.Hour)}
 			}
+			for i, c := range f.runs[st] {
+				labels := c.labels
+				if labels != "" {
+					labels = "," + labels
+				}
+				if c.hash == "" {
+					c.hash = "h"
+				}
+				list = append(list, fmt.Sprintf(`{"ID":%q,"Name":"/x","State":{"Status":"running","StartedAt":%q,"Health":{"Status":"healthy"}},"Config":{"Labels":{"com.docker.compose.project":%q,
+				"com.docker.compose.service":%q,"com.docker.compose.config-hash":%q,"com.docker.compose.project.working_dir":%q,"com.docker.compose.version":"5.7.1","com.docker.compose.container-number":"%d"%s}}}`,
+					c.id, times[0].Format(time.RFC3339), st, c.service, c.hash, filepath.Join(f.clone, "h1", st), i+1, labels))
+			}
 			for i, at := range times {
+				if len(f.runs[st]) > 0 {
+					break
+				}
 				id := st
 				if i > 0 {
 					id = fmt.Sprintf("%s-%d", st, i+1)
@@ -158,7 +183,11 @@ func (f *follower) docker(_ context.Context, dir string, _ []string, _ string, a
 		}
 		var services []string
 		for _, svc := range f.serviceNames(name) {
-			services = append(services, fmt.Sprintf(`%q:{"restart":"always","labels":%s,"volumes":[%s]}`, svc, labels, strings.Join(binds, ",")))
+			mine := labels
+			if own, ok := f.own[name+"/"+svc]; ok {
+				mine = own
+			}
+			services = append(services, fmt.Sprintf(`%q:{"restart":"always","labels":%s,"volumes":[%s]}`, svc, mine, strings.Join(binds, ",")))
 		}
 		out = fmt.Sprintf(`{"name":%q,"services":{%s}}`, name, strings.Join(services, ","))
 	}
@@ -455,7 +484,7 @@ func TestMountRecord(t *testing.T) {
 		f.started["50-apps"] = []time.Time{time.Now().Add(-time.Hour)}
 		f.commit(f.upstream, map[string]string{"h1/shared/x": "b\n"})
 		f.git(f.clone, "pull", "-q")
-		kept, err := f.api.agent.unrecorded(ctx, "50-apps", []string{"db"})
+		kept, err := f.api.agent.unrecorded(ctx, "50-apps", "", "", []string{"db"})
 		if err != nil || kept["web"].Files["shared/x"] != changedFile {
 			t.Errorf("noted: %+v, %v", kept, err)
 		}

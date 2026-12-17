@@ -606,9 +606,16 @@ func (s *API) shownPrune(ctx context.Context, r protocol.Report, stack string, r
 	if ch.unsure {
 		return errors.New("which containers prune removes is not known now; look at it again")
 	}
-	removes, err := s.agent.removes(ctx, st, proj, ch)
+	removes, guarded, err := s.agent.removes(ctx, st, proj, ch)
 	if err != nil {
 		return err
+	}
+	if len(guarded) > 0 {
+		if req.Prune == nil {
+			// The sync leaves prune out, as the setting waits for a person.
+			return nil
+		}
+		return errGuarded(guarded)
 	}
 	if more := unshown(req, removes); len(more) > 0 {
 		return errUnshown(more)
@@ -690,11 +697,20 @@ func chosenIn(r protocol.Report, stack string, services []string) error {
 		return errNoStack
 	}
 	for _, name := range services {
-		if !slices.ContainsFunc(r.Stacks[i].Services, func(s status.Service) bool { return s.Name == name }) {
+		j := slices.IndexFunc(r.Stacks[i].Services, func(s status.Service) bool { return s.Name == name })
+		if j < 0 {
 			return fmt.Errorf("%s has no service %s", stack, name)
+		}
+		if r.Stacks[i].Services[j].Protected {
+			return errProtected(name)
 		}
 	}
 	return nil
+}
+
+// errProtected is a sync asked for a protected service (R58).
+func errProtected(service string) error {
+	return fmt.Errorf("%s is protected (%s): bring it up on the host", service, status.ProtectedLabel)
 }
 
 // history answers the syncs of a stack, the newest first.

@@ -172,3 +172,58 @@ func TestCompareContainers(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+func TestCompareProtected(t *testing.T) {
+	web := compose.Service{Name: "web", Hash: "h", Restart: "unless-stopped", Scale: 1}
+	labels := func(v string) map[string]string { return map[string]string{ProtectedLabel: v} }
+	for _, c := range []struct {
+		name        string
+		files, runs map[string]string
+		want        bool
+	}{
+		{"no label", nil, nil, false},
+		{"in the files", labels("true"), nil, true},
+		{"false in the files", labels("false"), nil, false},
+		// A commit that drops the label must not have the next sync replace
+		// the container that still runs with it.
+		{"on the container alone", nil, labels("true"), true},
+		{"false in the files, true on the container", labels("false"), labels("true"), true},
+		{"a typo on the container", nil, labels("ture"), true},
+	} {
+		want := web
+		want.Labels = c.files
+		st, err := Compare(input(want, container(func(ct *docker.Container) { ct.Labels, ct.Hash = c.runs, "x" })))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if s := st.Services[0]; s.Protected != c.want || s.Sync != OutOfSync || st.Sync != OutOfSync || st.OnHost() != c.want || st.Drifted() == c.want {
+			t.Errorf("%s: %+v, on the host %v, drifted %v", c.name, st, st.OnHost(), st.Drifted())
+		}
+	}
+
+	// One that is not there, and one meant to end that is gone.
+	for _, restart := range []string{"unless-stopped", "no"} {
+		want := web
+		want.Labels, want.Restart = labels("true"), restart
+		if st, err := Compare(input(want)); err != nil || !st.Services[0].Protected {
+			t.Errorf("no container, restart %s: %+v, %v", restart, st, err)
+		}
+	}
+	want := web
+	want.Labels = labels("yes")
+	if _, err := Compare(input(want, container(nil))); err == nil || !strings.Contains(err.Error(), `web: label mizusaki.protected has a value other than "true" and "false"`) {
+		t.Errorf("a typo in the files: %v", err)
+	}
+
+	// Next to one that is not protected the stack is a sync's to bring up.
+	in := input(web, container(nil), container(func(ct *docker.Container) { ct.Service, ct.Labels = "agent", labels("true") }),
+		container(func(ct *docker.Container) { ct.ID, ct.Service, ct.Labels = "0123456789abcdef", "gone", labels("true") }))
+	in.Project.Services = append(in.Project.Services, compose.Service{Name: "agent", Hash: "other", Scale: 1})
+	st, err := Compare(in)
+	if err != nil || st.OnHost() || st.Drifted() || st.Sync != OutOfSync || len(st.Orphans) != 1 || !st.Orphans[0].Protected {
+		t.Errorf("one of two: %+v, %v", st, err)
+	}
+	if (Stack{}).OnHost() || !(Stack{Manual: true}).OnHost() {
+		t.Error("a stack without services, or a manual one")
+	}
+}

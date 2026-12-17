@@ -10,7 +10,9 @@ import (
 
 func TestWanted(t *testing.T) {
 	const tip = "b"
-	base := status.Stack{Name: "50-apps", Sync: status.OutOfSync, Auto: true}
+	base := status.Stack{Name: "50-apps", Sync: status.OutOfSync, Auto: true,
+		Services: []status.Service{{Name: "agent", Sync: status.Synced, Protected: true}, {Name: "web", Sync: status.OutOfSync}}}
+	protected := []status.Service{{Name: "agent", Sync: status.OutOfSync, Protected: true}, {Name: "web", Sync: status.Synced}}
 	with := func(f func(*status.Stack)) status.Stack {
 		st := base
 		f(&st)
@@ -27,6 +29,16 @@ func TestWanted(t *testing.T) {
 		{"out of sync", base, true},
 		{"not auto", with(func(st *status.Stack) { st.Auto = false }), false},
 		{"manual only", with(func(st *status.Stack) { st.Manual = true }), false},
+		{"protected whole", with(func(st *status.Stack) { st.Services = st.Services[:1] }), false},
+		// What differs in a protected service waits for a person (R58), and
+		// what Git has for the others does not.
+		{"a protected service alone differs", with(func(st *status.Stack) { st.Services = protected }), false},
+		{"a protected service differs, and Git has something new", with(func(st *status.Stack) {
+			st.Services, st.Pending = protected, &git.Pending{Files: []string{"h1/50-apps/docker-compose.yml"}}
+		}), true},
+		{"a protected service differs, with orphans and prune", with(func(st *status.Stack) {
+			st.Services, st.Prune, st.Orphans = protected, true, []status.Orphan{{}}
+		}), true},
 		{"paused", with(func(st *status.Stack) { st.Paused = &history.Pause{User: "dor1"} }), false},
 		{"synced", with(func(st *status.Stack) { st.Sync = status.Synced }), false},
 		{"unknown", with(func(st *status.Stack) { st.Sync = status.Unknown }), false},

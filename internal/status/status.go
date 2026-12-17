@@ -52,6 +52,19 @@ const (
 	FilesIgnore = "ignore"
 )
 
+// ProtectedLabel set to "true" on a service keeps every sync off it, for one
+// a sync runs through: the agent itself, the Docker socket proxy or the VPN
+// (R58). A person brings it up on the host.
+const ProtectedLabel = "mizusaki.protected"
+
+// Guarded reports whether ct is protected by its own label. It counts
+// whatever the files say now, so a commit that drops the label and changes
+// the service does not have the next sync replace what it runs through.
+func Guarded(ct docker.Container) bool {
+	v, ok := ct.Labels[ProtectedLabel]
+	return ok && v != "false"
+}
+
 // Service is the status of one service, and why it is not simply Synced and
 // Healthy.
 type Service struct {
@@ -66,6 +79,12 @@ type Service struct {
 	// what the checkout does not. Sync does not count it: it compares the
 	// checkout with what runs.
 	Git []string `json:"git,omitempty"`
+	// Protected is set for a service no sync touches (R58), by the files or
+	// by the label of a container that runs.
+	Protected bool `json:"protected,omitempty"`
+	// Held is set when it is the label of a container, which counts whatever
+	// the files say. It stays in the agent.
+	Held bool `json:"-"`
 	// Containers are in the order of their numbers.
 	Containers []Container `json:"containers,omitempty"`
 }
@@ -133,6 +152,24 @@ func (s *Stack) Behind(p git.Pending) {
 	}
 }
 
+// OnHost reports whether only a person on the host brings the stack up: it
+// is Manual, or protected whole, so that a sync has nothing to bring up.
+func (s Stack) OnHost() bool {
+	return s.Manual || len(s.Services) > 0 && !slices.ContainsFunc(s.Services, func(sv Service) bool { return !sv.Protected })
+}
+
+// Drifted reports whether a service that a sync can bring up is not as the
+// files describe it.
+func (s Stack) Drifted() bool {
+	return slices.ContainsFunc(s.Services, func(sv Service) bool { return !sv.Protected && sv.Sync != Synced })
+}
+
+// Prunable reports whether prune can remove what Git no longer has: Compose
+// removes every orphan or none, so a protected one keeps them all (R58).
+func (s Stack) Prunable() bool {
+	return len(s.Orphans) > 0 && !slices.ContainsFunc(s.Orphans, func(o Orphan) bool { return o.Protected })
+}
+
 // Orphan is a container of the project whose service is gone from the files.
 // It goes by its short ID: a container_name can hold a value from .env.
 type Orphan struct {
@@ -140,6 +177,8 @@ type Orphan struct {
 	Service string `json:"service"`
 	// Container is how it runs. Its health counts for nothing else.
 	Container Container `json:"container"`
+	// Protected is set when its label keeps prune off it (R58).
+	Protected bool `json:"protected,omitempty"`
 }
 
 // Input is everything Compare looks at.
@@ -185,7 +224,7 @@ func Compare(in Input) (Stack, error) {
 		}
 		for _, ct := range cts {
 			health, _ := healthOf(ct, in.Now)
-			st.Orphans = append(st.Orphans, Orphan{ID: ct.ID[:min(12, len(ct.ID))], Service: name, Container: containerOf(ct, "", health)})
+			st.Orphans = append(st.Orphans, Orphan{ID: ct.ID[:min(12, len(ct.ID))], Service: name, Container: containerOf(ct, "", health), Protected: Guarded(ct)})
 		}
 	}
 	slices.SortFunc(st.Orphans, func(a, b Orphan) int {
@@ -201,6 +240,13 @@ func (in *Input) service(want compose.Service, have []docker.Container) (Service
 		if !slices.Contains(s.Why, why) {
 			s.Why = append(s.Why, why)
 		}
+	}
+	switch v, ok := want.Labels[ProtectedLabel]; {
+	case ok && v != "true" && v != "false":
+		return Service{}, fmt.Errorf("label %s has a value other than \"true\" and \"false\"", ProtectedLabel)
+	default:
+		s.Held = slices.ContainsFunc(have, Guarded)
+		s.Protected = v == "true" || s.Held
 	}
 	if len(have) == 0 && want.Scale > 0 && ends(want.Restart) {
 		// stack.sh removes a container that did its work, and `up` makes it

@@ -114,10 +114,10 @@ func (v nodeView) Chosen(service string) bool {
 	return len(v.Form.Services) == 0 || slices.Contains(v.Form.Services, service)
 }
 
-// Some is set when the form leaves services out.
+// Some is set when the form leaves out services that a sync can touch.
 func (v nodeView) Some() bool {
 	for _, s := range v.Stack.Services {
-		if !v.Chosen(s.Name) {
+		if !s.Protected && !v.Chosen(s.Name) {
 			return true
 		}
 	}
@@ -158,6 +158,7 @@ var actionLabels = map[history.Action]string{
 	history.Left:      ui("left as it was"),
 	history.Removed:   ui("removed by prune"),
 	history.NotChosen: ui("not chosen"),
+	history.Protected: ui("left alone: protected"),
 }
 
 // operation fills in Sync status from the run r, now.
@@ -286,6 +287,12 @@ func (s *Server) appSync(w http.ResponseWriter, r *http.Request) {
 				v.Moved = f.Commit
 			}
 			v.Form.Commit = plan.To
+			if plan.Refused != "" {
+				// There is nothing to confirm.
+				v.Form.Msg = uif("Refused: %s", plan.Refused)
+				s.render(w, r, http.StatusOK, "node", v)
+				return
+			}
 		} else if f.Commit == "" {
 			v.Form.Commit = v.Want()
 		}

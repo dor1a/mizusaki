@@ -133,6 +133,8 @@ const (
 	Removed Action = "Removed"
 	// NotChosen is a service left out of a sync of some services.
 	NotChosen Action = "NotChosen"
+	// Protected is a service left out as it is protected (R58).
+	Protected Action = "Protected"
 )
 
 // Done is what a sync did to one service.

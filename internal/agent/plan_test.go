@@ -8,6 +8,8 @@ import (
 
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/history"
+	"github.com/dor1a/mizusaki/internal/protocol"
+	"github.com/dor1a/mizusaki/internal/status"
 )
 
 func TestServiceBlocks(t *testing.T) {
@@ -181,13 +183,108 @@ func TestDoneOf(t *testing.T) {
 	before := map[string][]string{"web": {"a"}, "db": {"b"}, "old": {"c"}, "kept-orphan": {"d"}}
 	after := map[string][]string{"web": {"e"}, "db": {"b"}, "new": {"f"}, "kept-orphan": {"d"}}
 	all := func(string) bool { return true }
-	got := doneOf(services, before, after, all)
+	got := doneOf(services, before, after, all, nil)
 	want := []history.Done{{Service: "db", Action: history.Left}, {Service: "new", Action: history.Recreated}, {Service: "web", Action: history.Recreated}, {Service: "old", Action: history.Removed}}
 	if !slices.Equal(got, want) {
 		t.Errorf("all: %v", got)
 	}
-	got = doneOf(services, before, after, func(n string) bool { return n == "web" })
-	if got[0] != (history.Done{Service: "db", Action: history.NotChosen}) || got[2] != (history.Done{Service: "web", Action: history.Recreated}) {
+	got = doneOf(services, before, after, func(n string) bool { return n == "web" }, []string{"new"})
+	if got[0] != (history.Done{Service: "db", Action: history.NotChosen}) || got[1] != (history.Done{Service: "new", Action: history.Protected}) || got[2] != (history.Done{Service: "web", Action: history.Recreated}) {
 		t.Errorf("web only: %v", got)
+	}
+}
+
+func TestBlockProtected(t *testing.T) {
+	for text, want := range map[string]bool{
+		"  web:\n    labels:\n      mizusaki.protected: \"true\"\n":                                        true,
+		"  web:\n    image: a\n    labels:\n      a: b\n      mizusaki.protected: true  # x\n":             true,
+		"  web:\n    labels:\n      'mizusaki.protected': 'true'\n":                                        true,
+		"  web:\n    labels:\n      - mizusaki.protected=true\n":                                           true,
+		"  web:\n    labels:\n    - \"mizusaki.protected=true\"\n    image: a\n":                           true,
+		"  web:\n    labels: {a: b, mizusaki.protected: \"true\"}\n":                                       true,
+		"  web:\n    labels: [\"mizusaki.protected=true\"]\n":                                              true,
+		"  web:\n    labels: &l\n      mizusaki.protected: \"true\"\n":                                     true,
+		"  web:\n    labels:\n      mizusaki.protected: \"false\"\n":                                       false,
+		"  web:\n    labels:\n      # mizusaki.protected: true\n      a: b\n":                              false,
+		"  web:\n    labels:\n      hikifune.protected: true\n":                                            false,
+		"  web:\n    labels:\n      my.mizusaki.protected: true\n":                                         false,
+		"  web:\n    labels:\n      mizusaki.protected: truely\n":                                          false,
+		"  web:\n    environment:\n      mizusaki.protected: \"true\"\n":                                   false,
+		"  web:\n    labels:\n      a: b\n    environment:\n      mizusaki.protected: \"true\"\n":          false,
+		"  web:\n    build:\n      labels:\n        mizusaki.protected: \"true\"\n    image: a\n":          false,
+		"  web:\n    labels:\n      foo: bar # mizusaki.protected: true\n":                                 false,
+		"  web:\n    labels:\n      foo: \"a # b\"\n    # a comment\n      mizusaki.protected: \"true\"\n": true,
+		"  web:\n    labels:\n    # a comment\n    - mizusaki.protected=true\n":                            true,
+		"  web:\n    command: echo mizusaki.protected: true\n":                                             false,
+	} {
+		if got := (block{text: text}).protected(); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+func TestEnvFiles(t *testing.T) {
+	a := &Agent{dir: "/docker/compose"}
+	text := `x-env: &env
+  - ./shared.cfg
+services:
+  a:
+    env_file: ./one.cfg  # the first
+  b:
+    env_file:
+      - "two.cfg"
+      - path: ../up/three.cfg
+        required: false
+      - {path: ./four.cfg, required: false}
+    image: x
+  c:
+    env_file: [five.cfg, './six.cfg', "with, comma.cfg"]
+  d:
+    env_file: *env
+  e:
+    env_file:
+    - ./${NAME}.cfg2
+    - ./in-${A:-b}/seven.cfg
+  f: {image: y, env_file: ./eight.cfg}
+  h:
+    env_file: "./runtime,prod.cfg"
+  i:
+    env_file:
+    # a comment as far in as the list
+    - ./ten.cfg # the tenth
+  g:
+    env_file: /docker/compose/up/nine.cfg
+    # env_file: ./not.cfg
+    volumes:
+      - ./mounted.cfg:/x
+`
+	is := a.envFiles(text, "h1/", "50-apps")
+	for f, want := range map[string]bool{
+		"h1/50-apps/one.cfg": true, "h1/50-apps/two.cfg": true, "h1/up/three.cfg": true, "h1/50-apps/four.cfg": true, "h1/50-apps/five.cfg": true,
+		"h1/50-apps/six.cfg": true, "h1/50-apps/shared.cfg": true, "h1/50-apps/any.cfg2": true, "h1/50-apps/in-x/seven.cfg": true,
+		"h1/50-apps/eight.cfg": true, "h1/50-apps/with, comma.cfg": true, "h1/50-apps/runtime,prod.cfg": true, "h1/50-apps/ten.cfg": true, "h1/up/nine.cfg": true, "h1/50-apps/not.cfg": false, "h1/50-apps/mounted.cfg": false,
+		"h1/50-apps/docker-compose.yml": false, "h1/60-new/one.cfg": false,
+	} {
+		if got := is(f); got != want {
+			t.Errorf("%s: %v", f, got)
+		}
+	}
+}
+
+// A sync is refused for a protected service asked for by name, and for a
+// stack that has no other (R58).
+func TestProtectedRefused(t *testing.T) {
+	r := protocol.Report{Stacks: []status.Stack{
+		{Name: "00-host", Services: []status.Service{{Name: "agent", Protected: true}, {Name: "exporter"}}},
+		{Name: "02-socket", Services: []status.Service{{Name: "proxy", Protected: true}}},
+	}}
+	if err := chosenIn(r, "00-host", []string{"exporter"}); err != nil {
+		t.Errorf("exporter: %v", err)
+	}
+	if err := chosenIn(r, "00-host", []string{"agent", "exporter"}); err == nil || err.Error() != "agent is protected (mizusaki.protected): bring it up on the host" {
+		t.Errorf("agent: %v", err)
+	}
+	if err := (&Agent{}).check(t.Context(), r, "02-socket"); err == nil || !strings.Contains(err.Error(), "every service of 02-socket is protected") {
+		t.Errorf("02-socket: %v", err)
 	}
 }

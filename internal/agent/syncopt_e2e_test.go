@@ -244,4 +244,87 @@ func TestE2ESyncOptions(t *testing.T) {
 	if run.Result != history.Succeeded || batch() != "" {
 		t.Errorf("prune shown batch-1: %+v, batch %q", run, batch())
 	}
+
+	// 6. Git protects web and changes it (R58), in the same commit that
+	// changes another: a sync of all makes the other again, and leaves web
+	// as it runs, files and all.
+	label := `awk '{print} /^  web:/{print "    labels:\n      mizusaki.protected: \"true\""}' 50-apps/docker-compose.yml > /tmp/y && cat /tmp/y > 50-apps/docker-compose.yml`
+	inGit(label + " && echo three > 50-apps/web/a.conf && sed -i 's/retries: 2/retries: 3/' 50-apps/docker-compose.yml")
+	plan = protocol.Plan{}
+	call("POST", "/api/v1/stacks/50-apps/sync", protocol.SyncRequest{User: "tester", DryRun: true}, &plan)
+	clear(why)
+	for _, s := range plan.Services {
+		why[s.Name] = s
+	}
+	if w, c := why["web"], why["checked"]; plan.Refused != "" || !w.Protected || w.Recreate || len(w.Why) == 0 || c.Protected || !c.Recreate {
+		t.Errorf("dry run with web protected: %+v", plan)
+	}
+	// since is when a container started: one stopped and started again keeps
+	// its ID.
+	since := func() string {
+		return strings.TrimSpace(h.sh("docker inspect --format '{{.State.StartedAt}}' " + ids("web")))
+	}
+	web, checked := ids("web"), ids("checked")
+	started := since()
+	run = sync("web protected", protocol.SyncRequest{})
+	if run.Result != history.Succeeded || ids("web") != web || ids("checked") == checked || run.Unsettled || did(run, "web") != history.Protected ||
+		did(run, "checked") != history.Recreated || !slices.Equal(run.Recreated, []string{"checked"}) || len(run.Options.Services) != 0 {
+		t.Errorf("web protected: %+v", run)
+	}
+	st := apps()
+	if sv := service(st, "web"); !sv.Protected || sv.Sync != status.OutOfSync || !sv.Mounts || st.Sync != status.OutOfSync || st.Drifted() || st.OnHost() {
+		t.Errorf("after web was protected: %+v", st)
+	}
+	if st.Auto = true; wanted(st, checkout()) {
+		t.Error("the automatic sync goes on for a protected service")
+	}
+	if code := call("POST", "/api/v1/stacks/50-apps/sync", protocol.SyncRequest{User: "tester", Services: []string{"web"}}, &no); code != http.StatusConflict ||
+		!strings.Contains(no.Error, "web is protected") {
+		t.Errorf("web asked for: %d %+v", code, no)
+	}
+	checked = ids("checked")
+	run = sync("force with web protected", protocol.SyncRequest{Force: true})
+	if run.Result != history.Succeeded || ids("web") != web || ids("checked") == checked {
+		t.Errorf("force with web protected: %+v", run)
+	}
+	// A sync that has nothing to do leaves it too.
+	if run = sync("again", protocol.SyncRequest{}); run.Result != history.Unchanged || run.Unsettled || did(run, "web") != history.Protected || ids("web") != web {
+		t.Errorf("again: %+v", run)
+	}
+
+	if since() != started {
+		t.Errorf("web started again: %s, not %s", since(), started)
+	}
+
+	// 7. A person brings it up on the host.
+	h.sh("docker compose --env-file .env -f ./50-apps/docker-compose.yml up -d")
+	if st = apps(); ids("web") == web || !service(st, "web").Protected || service(st, "web").Sync != status.Synced || st.Sync != status.Synced {
+		t.Errorf("brought up on the host: %+v", st)
+	}
+
+	// 8. Git drops the label and changes web: the container that runs still
+	// has it.
+	web, started = ids("web"), since()
+	inGit(`sed -i -e '/mizusaki.protected/d' -e '/^  web:/,/^    image:/{/labels:/d}' -e 's/TOKEN: .*/TOKEN: "x"/' 50-apps/docker-compose.yml`)
+	run = sync("the label dropped", protocol.SyncRequest{})
+	if run.Result != history.Unchanged || ids("web") != web || did(run, "web") != history.Protected || !service(apps(), "web").Protected {
+		t.Errorf("the label dropped: %+v", run)
+	}
+
+	// 9. Git drops web: prune refuses to remove it, and a sync without prune
+	// leaves it running.
+	inGit(`sed -i '/^  web:/,/^  checked:/{/^  checked:/!d}' 50-apps/docker-compose.yml`)
+	plan = protocol.Plan{}
+	call("POST", "/api/v1/stacks/50-apps/sync", protocol.SyncRequest{User: "tester", DryRun: true, Prune: &on}, &plan)
+	if !slices.Equal(plan.Removes, []string{"web-1"}) || !strings.Contains(plan.Refused, "prune would remove web-1, protected") {
+		t.Errorf("dry run with a protected service gone: %+v", plan)
+	}
+	run = sync("prune with web protected", protocol.SyncRequest{Prune: &on})
+	if run.Result != history.Failed || !strings.Contains(run.Err, "prune would remove web-1, protected") || ids("web") != web {
+		t.Errorf("prune with web protected: %+v", run)
+	}
+	run = sync("no prune with web protected", protocol.SyncRequest{Prune: &off})
+	if run.Result == history.Failed || ids("web") != web || since() != started {
+		t.Errorf("no prune with web protected: %+v", run)
+	}
 }

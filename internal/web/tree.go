@@ -43,7 +43,7 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 		root.Sync = "Syncing"
 	}
 	switch {
-	case st.Manual:
+	case st.OnHost():
 		root.Tags = append(root.Tags, nodeTag{Text: ui("manual")})
 	case st.Paused != nil:
 		root.Tags = append(root.Tags, nodeTag{Text: ui("paused"), Class: "warn"})
@@ -54,6 +54,9 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 	for _, sv := range st.Services {
 		key := "svc/" + sv.Name
 		n := treeNode{Key: key, Parent: "app", Kind: "svc", Name: sv.Name, Health: sv.Health, Sync: string(sv.Sync), Title: strings.Join(sv.Why, "; ")}
+		if sv.Protected {
+			n.Tags = append(n.Tags, nodeTag{Text: ui("protected")})
+		}
 		if sv.Mounts {
 			n.Tags = append(n.Tags, nodeTag{Text: ui("files changed"), Class: "warn"})
 		}
@@ -90,6 +93,9 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 		c := o.Container
 		n := treeNode{Key: "orphan/" + o.ID, Parent: "app", Kind: "ctr", Orphan: true, Name: ctrName(o.Service, c.Number, o.ID), Health: c.Health,
 			Tags: []nodeTag{{Text: ui("not in Git"), Class: "warn"}}, Title: uif("A container of %s, a service the files no longer have", o.Service)}
+		if o.Protected {
+			n.Tags = append(n.Tags, nodeTag{Text: ui("protected")})
+		}
 		n.Tags = append(n.Tags, s.ctrTags(c)...)
 		nodes = append(nodes, n)
 	}
@@ -339,7 +345,9 @@ func (s *Server) appNode(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Name = v.App
 		if kind == "sync" {
-			v.Form = syncForm{Panel: true, Prune: v.Stack.Prune}
+			// Prune is not offered as on while a protected container keeps it
+			// off (R58).
+			v.Form = syncForm{Panel: true, Prune: v.Stack.Prune && (len(v.Stack.Orphans) == 0 || v.Stack.Prunable())}
 			if rest != "" {
 				v.Form.Services = []string{rest}
 			}

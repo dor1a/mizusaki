@@ -639,7 +639,11 @@ func reasons(st status.Stack, kind string) []string {
 			wrong = sv.Health == status.Degraded || sv.Health == status.Missing
 		}
 		if wrong && len(sv.Why) > 0 {
-			list = append(list, sv.Name+": "+strings.Join(sv.Why, "; "))
+			why := sv.Name + ": " + strings.Join(sv.Why, "; ")
+			if sv.Protected {
+				why += " (protected: bring it up on the host)"
+			}
+			list = append(list, why)
 		}
 	}
 	if n := len(st.Orphans); kind == kindDrifted && n == 1 {

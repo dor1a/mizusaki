@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path"
@@ -90,9 +91,16 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 	names := map[string]bool{}
 	for _, sv := range st.Services {
 		names[sv.Name] = true
+		// What the checkout alone has the label on is as Git has it after
+		// the sync, when Git's file tells.
+		ch.protected[sv.Name] = ch.protected[sv.Name] || sv.Held || sv.Protected && !ch.read
 	}
 	for name := range ch.why {
 		names[name] = true
+	}
+	// A service Git has again takes its container back, protected as it is.
+	for _, o := range st.Orphans {
+		ch.protected[o.Service] = ch.protected[o.Service] || o.Protected
 	}
 	for _, name := range slices.Sorted(func(yield func(string) bool) {
 		for n := range names {
@@ -101,7 +109,8 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 			}
 		}
 	}) {
-		ps := protocol.PlanService{Name: name, Gone: slices.Contains(ch.gone, name), New: slices.Contains(ch.added, name), Why: ch.why[name]}
+		ps := protocol.PlanService{Name: name, Gone: slices.Contains(ch.gone, name), New: slices.Contains(ch.added, name), Why: ch.why[name],
+			Protected: ch.protected[name]}
 		if j := slices.IndexFunc(st.Services, func(sv status.Service) bool { return sv.Name == name }); j >= 0 && st.Services[j].Sync != status.Synced {
 			ps.Why = append(ps.Why, "out of sync now")
 			ps.Why = append(ps.Why, st.Services[j].Why...)
@@ -110,6 +119,8 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 		case ps.Gone:
 			// Its containers go with prune whatever is chosen, and stay
 			// without it.
+		case ps.Protected:
+			// No sync touches it (R58).
 		case !chosen(name):
 			ps.Skip = true
 		case req.Force:
@@ -120,10 +131,34 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 		}
 		pl.Services = append(pl.Services, ps)
 	}
+	if pl.Refused == "" {
+		left := 0
+		for _, ps := range pl.Services {
+			switch {
+			case ps.Gone:
+			case !ps.Protected:
+				left++
+			case slices.Contains(req.Services, ps.Name):
+				pl.Refused = errProtected(ps.Name).Error()
+			}
+		}
+		if left == 0 && len(pl.Services) > 0 && pl.Refused == "" {
+			pl.Refused = errAllProtected(stack).Error()
+		}
+	}
 	if pl.Prune {
 		pl.Unsure = ch.unsure
-		if pl.Removes, err = a.removes(ctx, st, proj, ch); err != nil {
+		var guarded []string
+		if pl.Removes, guarded, err = a.removes(ctx, st, proj, ch); err != nil {
 			return protocol.Plan{}, err
+		}
+		switch {
+		case len(guarded) == 0:
+		case req.Prune == nil:
+			// The setting waits for a person, and the services are synced.
+			pl.Prune, pl.Unsure, pl.Removes = false, false, nil
+		case pl.Refused == "":
+			pl.Refused = errGuarded(guarded).Error()
 		}
 	}
 	return pl, nil
@@ -132,51 +167,61 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 // removes are the containers a sync with prune would remove, as the web UI
 // names them: the orphans of now, but those of a service Git has again, and
 // those of the services Git no longer has, in every profile. proj is the
-// stack's project, nil when its files cannot be read.
-func (a *Agent) removes(ctx context.Context, st status.Stack, proj *compose.Project, ch gitChange) ([]string, error) {
-	var out []string
+// stack's project, nil when its files cannot be read. guarded are those of
+// them that are protected, for which the sync is refused (R58).
+func (a *Agent) removes(ctx context.Context, st status.Stack, proj *compose.Project, ch gitChange) (out, guarded []string, err error) {
 	seen := map[string]bool{}
-	add := func(service string, number int, id string) {
+	add := func(service string, number int, id string, protected bool) {
 		if id = short12(id); !seen[id] {
 			seen[id] = true
 			out = append(out, ctrLabel(service, number, id))
+			if protected {
+				guarded = append(guarded, ctrLabel(service, number, id))
+			}
 		}
 	}
 	for _, o := range st.Orphans {
 		// A service Git has again takes its container back.
 		if !slices.Contains(ch.added, o.Service) {
-			add(o.Service, o.Container.Number, o.ID)
+			add(o.Service, o.Container.Number, o.ID, o.Protected)
 		}
 	}
 	if len(ch.gone) == 0 {
-		return out, nil
+		return out, guarded, nil
 	}
 	if proj == nil {
 		// Those of the default profiles are known all the same.
 		for _, sv := range st.Services {
 			if slices.Contains(ch.gone, sv.Name) {
 				for _, c := range sv.Containers {
-					add(sv.Name, c.Number, c.ID)
+					add(sv.Name, c.Number, c.ID, sv.Protected)
 				}
 			}
 		}
-		return out, nil
+		return out, guarded, nil
 	}
 	// The status leaves out the containers of a service outside the default
 	// profiles; prune takes them too once Git no longer has it.
 	all, err := a.docker.Containers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	slices.SortFunc(all, func(x, y docker.Container) int {
 		return cmp.Or(cmp.Compare(x.Service, y.Service), cmp.Compare(x.Number, y.Number), cmp.Compare(x.ID, y.ID))
 	})
 	for _, ct := range all {
 		if ct.Project == proj.Name && slices.Contains(ch.gone, ct.Service) {
-			add(ct.Service, ct.Number, ct.ID)
+			add(ct.Service, ct.Number, ct.ID, status.Guarded(ct))
 		}
 	}
-	return out, nil
+	return out, guarded, nil
+}
+
+// errGuarded is a sync with prune that would remove protected containers:
+// Compose removes every orphan of a project or none.
+func errGuarded(containers []string) error {
+	return fmt.Errorf("prune would remove %s, protected by its label %s; nothing was removed, so sync without prune, or remove it on the host first",
+		strings.Join(containers, ", "), status.ProtectedLabel)
 }
 
 // unshown are the containers of removes that shown does not have, for a
@@ -220,7 +265,7 @@ func (s *API) stackDiff(ctx context.Context, r protocol.Report, st status.Stack)
 		return d, nil
 	}
 	d.From, d.To = r.Source.Base, r.Source.Commit
-	files, envs := s.agent.withoutEnv(ctx, r.Checkout, st.Name, st.Pending.Files)
+	files, envs := s.agent.withoutEnv(ctx, r.Checkout, d.To, st.Name, st.Pending.Files)
 	text, err := s.agent.source.Diff(ctx, d.From, d.To, files)
 	if err != nil {
 		return protocol.Diff{}, err
@@ -232,11 +277,11 @@ func (s *API) stackDiff(ctx context.Context, r protocol.Report, st status.Stack)
 
 // withoutEnv leaves out of files, from the top of the repository, those
 // that hold the values of variables, and says how many it left: what the
-// stack's services read with env_file, the host's env file, and a file named
-// as env files are (.env, .env.* and *.env, but .env.example, which names
+// stack's services read with env_file, in the checkout or in the commit to,
+// the host's env file, and a file named as env files are (.env, .env.* and *.env, but .env.example, which names
 // the keys). Git can track one, by a slip; what it changes in it is no
 // diff's to show (R27).
-func (a *Agent) withoutEnv(ctx context.Context, c git.Checkout, stack string, files []string) ([]string, int) {
+func (a *Agent) withoutEnv(ctx context.Context, c git.Checkout, to, stack string, files []string) ([]string, int) {
 	if len(files) == 0 {
 		return files, 0
 	}
@@ -252,11 +297,18 @@ func (a *Agent) withoutEnv(ctx context.Context, c git.Checkout, stack string, fi
 	for _, f := range a.asWritten(ctx, c.Commit, stack).env {
 		add(f)
 	}
+	inGit := func(string) bool { return false }
+	if data, ok, err := a.source.Show(ctx, to, c.Prefix+stack+"/"+compose.File); err != nil {
+		// Which files are env files is not known, so none is shown.
+		return nil, len(files)
+	} else if ok {
+		inGit = a.envFiles(string(data), c.Prefix, stack)
+	}
 	var out []string
 	left := 0
 	for _, f := range files {
 		base := path.Base(f)
-		if named[f] || base == ".env" || strings.HasSuffix(base, ".env") || strings.HasPrefix(base, ".env.") && base != ".env.example" {
+		if named[f] || inGit(f) || base == ".env" || strings.HasSuffix(base, ".env") || strings.HasPrefix(base, ".env.") && base != ".env.example" {
 			left++
 			continue
 		}
@@ -278,6 +330,12 @@ type gitChange struct {
 	// unsure when the services cannot be cut out of one of the two files, or
 	// the checkout's cannot be read: then gone and added are not known.
 	noFile, unsure bool
+	// protected are the services Git has the label of R58 on, by name, as
+	// far as their blocks tell.
+	protected map[string]bool
+	// read is set when the blocks of Git's Compose file were, as the stack
+	// has commits to bring in.
+	read bool
 	// hidden is how many files each service mounts change at paths a
 	// variable picks (R27).
 	hidden map[string]int
@@ -286,7 +344,7 @@ type gitChange struct {
 // changes works out what Git would do to the services of st. proj is the
 // stack's project when it is already read, nil to read it here.
 func (a *Agent) changes(ctx context.Context, r protocol.Report, st status.Stack, proj *compose.Project) (gitChange, error) {
-	out := gitChange{why: map[string][]string{}, hidden: map[string]int{}}
+	out := gitChange{why: map[string][]string{}, protected: map[string]bool{}, hidden: map[string]int{}}
 	if st.Pending == nil || a.source == nil {
 		return out, nil
 	}
@@ -298,6 +356,12 @@ func (a *Agent) changes(ctx context.Context, r protocol.Report, st status.Stack,
 	after, has, err := a.blocksAt(ctx, r.Source.Commit, file)
 	if err != nil {
 		return gitChange{}, err
+	}
+	out.read = after != nil
+	for name, b := range after {
+		if b.protected() {
+			out.protected[name] = true
+		}
 	}
 	switch {
 	case !has:
@@ -412,8 +476,8 @@ func under(f, dir string) bool {
 
 // gitRefuses says why a sync of stack to the commit tip in Git, from the
 // commit base, is refused before the checkout is written: Git no longer has
-// the stack, or a service chosen, or puts one under a profile, which a sync
-// of it alone does not run. A sync of some services is refused as well when
+// the stack, or a service chosen, or protects it or all there are (R58), or
+// puts one under a profile, which a sync of it alone does not run. A sync of some services is refused as well when
 // they cannot be cut out of Git's Compose file: which it has is not known.
 func (a *Agent) gitRefuses(ctx context.Context, prefix, stack, base, tip string, services []string) error {
 	file := prefix + stack + "/" + compose.File
@@ -425,6 +489,9 @@ func (a *Agent) gitRefuses(ctx context.Context, prefix, stack, base, tip string,
 		return fmt.Errorf("Git has no %s any more", prefix+stack)
 	}
 	if len(services) == 0 {
+		if len(after) > 0 && !slices.ContainsFunc(slices.Collect(maps.Values(after)), func(b block) bool { return !b.protected() }) {
+			return errAllProtected(stack)
+		}
 		return nil
 	}
 	if after == nil {
@@ -444,6 +511,8 @@ func (a *Agent) gitRefuses(ctx context.Context, prefix, stack, base, tip string,
 		switch {
 		case !ok:
 			return fmt.Errorf("Git has no service %s in %s any more", name, stack)
+		case b.protected():
+			return errProtected(name)
 		case b.sets("profiles") && !before[name].sets("profiles"):
 			return fmt.Errorf("Git puts service %s in %s under a profile, so a sync of it alone does not run it; sync all of them", name, stack)
 		}
@@ -650,7 +719,7 @@ func (a *Agent) ServiceGit(ctx context.Context, r protocol.Report, stack, name s
 			if err != nil {
 				return protocol.ServiceGit{}, err
 			}
-			files, out.EnvFiles = a.withoutEnv(ctx, r.Checkout, stack, files)
+			files, out.EnvFiles = a.withoutEnv(ctx, r.Checkout, out.Commit, stack, files)
 			out.Hidden = hidden
 			text, err := a.source.Diff(ctx, out.From, out.Commit, files)
 			if err != nil {
@@ -723,6 +792,170 @@ func (b block) sets(key string) bool {
 	}
 	return false
 }
+
+// protects is the label of R58 in a service's labels, as a map or a list.
+var protects = regexp.MustCompile(`(?:^|[\s,{\[])["']?` + regexp.QuoteMeta(status.ProtectedLabel) + `["']?\s*[:=]\s*["']?true["']?\s*(?:$|[,}\]#])`)
+
+// protected says whether the block has the label of R58 among its labels. A
+// sync goes by what Compose makes of the file, which can have it from an
+// anchor or an extends as well.
+func (b block) protected() bool {
+	lines := strings.Split(b.text, "\n")
+	for i, l := range lines {
+		// The first line is the service's own.
+		if i == 0 || indentOf(l) != b.child() {
+			continue
+		}
+		if value, ok := valueOf(strings.TrimSpace(l), "labels"); ok {
+			return slices.ContainsFunc(append([]string{value}, belongs(lines, i)...), func(l string) bool { return protects.MatchString(uncommented(l)) })
+		}
+	}
+	return false
+}
+
+// uncommented is a line without its comment, which starts with a # at its
+// start or after a space, outside quotes.
+func uncommented(l string) string {
+	quote := rune(0)
+	for i, r := range l {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case (r == '"' || r == '\'') && (i == 0 || strings.ContainsRune(" [{,", rune(l[i-1]))):
+			quote = r
+		case r == '#' && (i == 0 || l[i-1] == ' '):
+			return l[:i]
+		}
+	}
+	return l
+}
+
+// child is how far the keys of the block's service are indented.
+func (b block) child() int {
+	for i, l := range strings.Split(b.text, "\n") {
+		if t := strings.TrimSpace(l); i > 0 && t != "" && !strings.HasPrefix(t, "#") {
+			return indentOf(l)
+		}
+	}
+	return -1
+}
+
+// valueOf is what follows key on the line t, which starts with it.
+func valueOf(t, key string) (string, bool) {
+	for _, k := range []string{key, `"` + key + `"`, "'" + key + "'"} {
+		if rest, ok := strings.CutPrefix(t, k); ok {
+			if value, ok := strings.CutPrefix(strings.TrimLeft(rest, " "), ":"); ok {
+				return strings.TrimSpace(value), true
+			}
+		}
+	}
+	return "", false
+}
+
+// belongs are the lines that belong to the key on line i: those indented more,
+// and the items of a list as far in as the key.
+func belongs(lines []string, i int) []string {
+	n := indentOf(lines[i])
+	// A key after a dash is as far in as it is written.
+	if t := lines[i][n:]; strings.HasPrefix(t, "- ") {
+		n += 2
+	}
+	j := i + 1
+	for ; j < len(lines); j++ {
+		t := strings.TrimSpace(lines[j])
+		// A comment can be as far in as it likes.
+		if t != "" && t[0] != '#' && indentOf(lines[j]) <= n && !(indentOf(lines[j]) == n && strings.HasPrefix(t, "-")) {
+			break
+		}
+	}
+	return lines[i+1 : j]
+}
+
+// envFiles tells the env files of a stack among the files of the repository,
+// by their paths from its top, going by the env_file entries of its Compose
+// file text. An entry can be anywhere in it, such as under an anchor, and
+// one that a variable is part of can be any file of that shape.
+func (a *Agent) envFiles(text, prefix, stack string) func(string) bool {
+	// What a variable stands for is not known here, and its braces are not
+	// those of a list.
+	const any = "\x00"
+	lines := strings.Split(variable.ReplaceAllString(text, any), "\n")
+	var entries []string
+	add := func(list ...string) {
+		for _, l := range list {
+			for _, e := range values(strings.TrimPrefix(strings.TrimSpace(uncommented(l)), "- ")) {
+				if v, ok := valueOf(e, "path"); ok {
+					e = v
+				}
+				entries = append(entries, strings.Trim(e, `"' `))
+			}
+		}
+	}
+	for i, l := range lines {
+		m := envFileKey.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+		value := m[1]
+		if name, ok := strings.CutPrefix(value, "*"); ok {
+			// The anchor has the entries.
+			name, _, _ = strings.Cut(name, " ")
+			for j, l := range lines {
+				if _, rest, ok := strings.Cut(l, "&"+name); ok && (rest == "" || rest[0] == ' ') {
+					add(append([]string{rest}, belongs(lines, j)...)...)
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(value, "&") {
+			_, value, _ = strings.Cut(value, " ")
+		}
+		add(append([]string{value}, belongs(lines, i)...)...)
+	}
+	var shapes []*regexp.Regexp
+	for _, e := range entries {
+		if e == "" {
+			continue
+		}
+		if filepath.IsAbs(e) {
+			rel, err := filepath.Rel(a.dir, e)
+			if err != nil {
+				continue
+			}
+			e = "../" + filepath.ToSlash(rel)
+		}
+		parts := strings.Split(path.Clean(prefix+stack+"/"+e), any)
+		for i := range parts {
+			parts[i] = regexp.QuoteMeta(parts[i])
+		}
+		shapes = append(shapes, regexp.MustCompile("^"+strings.Join(parts, ".*")+"$"))
+	}
+	return func(f string) bool {
+		return slices.ContainsFunc(shapes, func(re *regexp.Regexp) bool { return re.MatchString(f) })
+	}
+}
+
+// values are the parts of a value as written: those of an inline list or
+// map, or all of it when it is neither.
+func values(v string) []string {
+	v = strings.TrimSpace(v)
+	if v == "" || v[0] != '[' && v[0] != '{' {
+		// The key of an inline service can be before it, and its end after.
+		return []string{v, strings.TrimRight(v, "}] ")}
+	}
+	return inlinePart.FindAllString(v, -1)
+}
+
+var (
+	// inlinePart is a part of an inline list or map.
+	inlinePart = regexp.MustCompile(`\s*(?:[^\[\]{},"']*:\s*)?(?:"[^"]*"|'[^']*')|[^\[\]{},]+`)
+	// variable is a variable in a value as written.
+	variable = regexp.MustCompile(`\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*`)
+	// envFileKey is a line with the key env_file, alone or in an inline map.
+	envFileKey = regexp.MustCompile(`^(?:[^#]*[\s{,])?["']?env_file["']?\s*:\s*(.*)$`)
+)
 
 // serviceBlocks cuts the blocks of the services out of a Compose file as it
 // is written, by the indentation of its lines. ok is false when it cannot:

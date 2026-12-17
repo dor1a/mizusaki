@@ -388,7 +388,6 @@ func (a *Agent) commits(ctx context.Context, r protocol.Report) map[string]git.C
 	return found
 }
 
-// one works out the state of one stack in the checkout as it is, for a sync.
 // gitChanges notes on each service of st why Git would change it. Its
 // error is the report's, as one of Pending is: the status still holds.
 func (a *Agent) gitChanges(ctx context.Context, r protocol.Report, st *status.Stack, p *compose.Project) error {
@@ -398,25 +397,34 @@ func (a *Agent) gitChanges(ctx context.Context, r protocol.Report, st *status.St
 	}
 	for i := range st.Services {
 		st.Services[i].Git = ch.why[st.Services[i].Name]
+		// The sync that brings the label in leaves the service alone (R58).
+		st.Services[i].Protected = st.Services[i].Protected || ch.protected[st.Services[i].Name]
 	}
 	return nil
 }
 
+// one works out the state of one stack in the checkout as it is, for a sync.
 func (a *Agent) one(ctx context.Context, name string) (status.Stack, compose.Project, error) {
+	st, p, _, err := a.oneWith(ctx, name)
+	return st, p, err
+}
+
+// oneWith is one with the containers it went by.
+func (a *Agent) oneWith(ctx context.Context, name string) (status.Stack, compose.Project, []docker.Container, error) {
 	version, err := a.compose.Version(ctx)
 	if err != nil {
-		return status.Stack{}, compose.Project{}, err
+		return status.Stack{}, compose.Project{}, nil, err
 	}
 	p, err := a.compose.Project(ctx, name)
 	if err != nil {
-		return status.Stack{}, compose.Project{}, err
+		return status.Stack{}, compose.Project{}, nil, err
 	}
 	containers, err := a.docker.Containers(ctx)
 	if err != nil {
-		return status.Stack{}, compose.Project{}, err
+		return status.Stack{}, compose.Project{}, nil, err
 	}
 	st, err := a.stack(ctx, name, version, p, containers)
-	return st, p, err
+	return st, p, containers, err
 }
 
 // maxOwn is how many commits of its own a host can have and still be compared

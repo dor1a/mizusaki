@@ -99,13 +99,14 @@ type Plan struct {
 type PlanService struct {
 	Name string `json:"name"`
 	// Recreate is set when a sync would make its containers again, Gone for
-	// a service Git no longer has, New for one only Git has, and Skip for
-	// one left out of the sync.
-	Recreate bool     `json:"recreate,omitempty"`
-	Gone     bool     `json:"gone,omitempty"`
-	New      bool     `json:"new,omitempty"`
-	Skip     bool     `json:"skip,omitempty"`
-	Why      []string `json:"why,omitempty"`
+	// a service Git no longer has, New for one only Git has, Skip for one
+	// left out of the sync, and Protected for one no sync touches (R58).
+	Recreate  bool     `json:"recreate,omitempty"`
+	Gone      bool     `json:"gone,omitempty"`
+	New       bool     `json:"new,omitempty"`
+	Skip      bool     `json:"skip,omitempty"`
+	Protected bool     `json:"protected,omitempty"`
+	Why       []string `json:"why,omitempty"`
 }
 
 // ServiceGit is what Git has for one service: its block of the Compose file
