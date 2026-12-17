@@ -234,7 +234,7 @@ func TestPages(t *testing.T) {
 			`<rect class="k-warn" x="0.000" width="50.000" height="8"><title>2 OutOfSync</title></rect><rect class="k-good" x="50.000" width="25.000"`,
 			`data-v="Missing" class=""><span class="sw k-warn"></span>Missing <b>1</b>`, `data-v="Completed" class=" zero">`, `data-v="Paused" class=""><span class="sw k-warn"></span>Paused <b>1</b>`,
 			`data-v="Off" class=""><span class="sw k-none"></span>Off <b>2</b>`,
-			`id="git-tip" hx-swap-oob="true"><span class="chip" title="Bob: fix: &lt;i&gt;y&lt;/i&gt;">Git main <code>bbbbbbb</code>&nbsp;2h ago`,
+			`id="git-tip" hx-swap-oob="true"><span class="chip" title="Bob: fix: &lt;i&gt;y&lt;/i&gt;">Git main <code>bbbbbbb</code> 2h ago`,
 			`id="side-hosts" aria-label="Hosts" hx-swap-oob="true"`, `<span class="hn">up</span><span class="count" title="3 applications need a look">3</span>`,
 			`<span class="hn">down</span><span class="count" title="The agent does not answer">!</span>`},
 			[]string{"finished and removed", "<html", "class=\"tiles\"", "No application matches", " shown</p>"}},
