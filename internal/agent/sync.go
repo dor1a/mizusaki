@@ -202,6 +202,24 @@ func (a *Agent) unchanged(ctx context.Context, branch, commit string) error {
 	return a.owned(ctx)
 }
 
+// asBrought checks, just before a sync goes by the files of the checkout,
+// that they are those of commit: a person can work in it meanwhile, and what
+// would come up, and be recorded, is not what Git has then.
+func (a *Agent) asBrought(ctx context.Context, commit string) error {
+	now, err := a.repo.Checkout(ctx)
+	switch {
+	case err != nil:
+		return err
+	case now.Commit != commit:
+		return fmt.Errorf("the checkout moved to %s during the sync, which is for %s", short12(now.Commit), short12(commit))
+	case now.Changed == 1:
+		return errors.New("1 tracked file in the checkout changed during the sync; commit it or undo it first")
+	case now.Changed > 1:
+		return fmt.Errorf("%d tracked files in the checkout changed during the sync; commit them or undo them first", now.Changed)
+	}
+	return nil
+}
+
 // deploy runs a sync that check let through, as req asks (R45), and fills in
 // how it went. publish, when set, is handed a copy of the sync each time a
 // step begins or ends (R46). What failed commands wrote to stderr stays out
@@ -475,6 +493,10 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncReq
 			return "", p.end(errUnshown(more))
 		}
 	}
+	// After the files were read, so they are the ones it found.
+	if err := a.asBrought(ctx, run.To); err != nil {
+		return "", p.end(err)
+	}
 	p.end(nil)
 	chosen := func(name string) bool { return len(only) == 0 || slices.Contains(only, name) }
 	// With prune on (R39), containers of services gone from Git are reason
@@ -527,7 +549,10 @@ func (a *Agent) sync(ctx context.Context, run *history.Run, req protocol.SyncReq
 			}
 			if len(mounts) > 0 {
 				p.begin(history.StepMounts)
-				err = p.end(a.up(ctx, run.Stack, slices.Concat([]string{"--force-recreate", "--no-deps"}, mounts)...))
+				if err = a.asBrought(ctx, run.To); err == nil {
+					err = a.up(ctx, run.Stack, slices.Concat([]string{"--force-recreate", "--no-deps"}, mounts)...)
+				}
+				p.end(err)
 			} else {
 				p.skip(history.StepMounts)
 			}

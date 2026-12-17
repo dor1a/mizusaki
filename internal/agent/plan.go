@@ -302,7 +302,11 @@ func (a *Agent) withoutEnv(ctx context.Context, c git.Checkout, to, stack string
 		// Which files are env files is not known, so none is shown.
 		return nil, len(files)
 	} else if ok {
-		inGit = a.envFiles(string(data), c.Prefix, stack)
+		is, sure := a.envFiles(string(data), c.Prefix, stack)
+		if inGit = is; !sure {
+			// Nor is it known here, so only the Compose file is shown.
+			inGit = func(f string) bool { return f != c.Prefix+stack+"/"+compose.File }
+		}
 	}
 	var out []string
 	left := 0
@@ -823,9 +827,9 @@ func uncommented(l string) string {
 			if r == quote {
 				quote = 0
 			}
-		case (r == '"' || r == '\'') && (i == 0 || strings.ContainsRune(" [{,", rune(l[i-1]))):
+		case (r == '"' || r == '\'') && (i == 0 || strings.ContainsRune(" \t[{,:", rune(l[i-1]))):
 			quote = r
-		case r == '#' && (i == 0 || l[i-1] == ' '):
+		case r == '#' && (i == 0 || l[i-1] == ' ' || l[i-1] == '\t'):
 			return l[:i]
 		}
 	}
@@ -876,48 +880,65 @@ func belongs(lines []string, i int) []string {
 // envFiles tells the env files of a stack among the files of the repository,
 // by their paths from its top, going by the env_file entries of its Compose
 // file text. An entry can be anywhere in it, such as under an anchor, and
-// one that a variable is part of can be any file of that shape.
-func (a *Agent) envFiles(text, prefix, stack string) func(string) bool {
+// one that a variable is part of can be any file of that shape. sure is false
+// when an entry is written in a way this does not read: any file can be an
+// env file then.
+func (a *Agent) envFiles(text, prefix, stack string) (is func(string) bool, sure bool) {
 	// What a variable stands for is not known here, and its braces are not
-	// those of a list.
+	// those of a map.
 	const any = "\x00"
 	lines := strings.Split(variable.ReplaceAllString(text, any), "\n")
-	var entries []string
-	add := func(list ...string) {
-		for _, l := range list {
-			for _, e := range values(strings.TrimPrefix(strings.TrimSpace(uncommented(l)), "- ")) {
-				if v, ok := valueOf(e, "path"); ok {
-					e = v
-				}
-				entries = append(entries, strings.Trim(e, `"' `))
-			}
-		}
-	}
 	for i, l := range lines {
-		m := envFileKey.FindStringSubmatch(l)
-		if m == nil {
+		lines[i] = strings.TrimRight(uncommented(l), " \t\r")
+	}
+	var entries []string
+	for i, l := range lines {
+		if !envFileWord.MatchString(l) {
 			continue
 		}
-		value := m[1]
+		m := envFileKey.FindStringSubmatch(l)
+		if m == nil || len(envFileWord.FindAllString(l, -1)) > 1 {
+			return nil, false
+		}
+		value, at := m[2], []int{i}
 		if name, ok := strings.CutPrefix(value, "*"); ok {
 			// The anchor has the entries.
-			name, _, _ = strings.Cut(name, " ")
+			at = nil
+			def := regexp.MustCompile(`(?:^|\s)&` + regexp.QuoteMeta(name) + `(?:\s+(.*))?$`)
 			for j, l := range lines {
-				if _, rest, ok := strings.Cut(l, "&"+name); ok && (rest == "" || rest[0] == ' ') {
-					add(append([]string{rest}, belongs(lines, j)...)...)
+				if d := def.FindStringSubmatch(l); d != nil {
+					at, value = append(at, j), d[1]
 				}
 			}
-			continue
+			if len(at) != 1 {
+				return nil, false
+			}
+		} else if strings.HasPrefix(value, "&") {
+			value = strings.TrimSpace(value[len(strings.Fields(value)[0]):])
 		}
-		if strings.HasPrefix(value, "&") {
-			_, value, _ = strings.Cut(value, " ")
+		var got []string
+		ok := false
+		if strings.ContainsAny(m[1], "{,") {
+			// In an inline map, which has to go on after the value.
+			var rest string
+			got, rest, ok = envValue(value, true)
+			ok = ok && rest != ""
+		} else {
+			got, ok = envEntries(value, belongs(lines, at[0]))
 		}
-		add(append([]string{value}, belongs(lines, i)...)...)
+		if !ok {
+			return nil, false
+		}
+		entries = append(entries, got...)
 	}
 	var shapes []*regexp.Regexp
 	for _, e := range entries {
 		if e == "" {
 			continue
+		}
+		if strings.HasPrefix(e, "~/") {
+			// Whose home it is is not known here.
+			return nil, false
 		}
 		if filepath.IsAbs(e) {
 			rel, err := filepath.Rel(a.dir, e)
@@ -934,27 +955,150 @@ func (a *Agent) envFiles(text, prefix, stack string) func(string) bool {
 	}
 	return func(f string) bool {
 		return slices.ContainsFunc(shapes, func(re *regexp.Regexp) bool { return re.MatchString(f) })
-	}
+	}, true
 }
 
-// values are the parts of a value as written: those of an inline list or
-// map, or all of it when it is neither.
-func values(v string) []string {
-	v = strings.TrimSpace(v)
-	if v == "" || v[0] != '[' && v[0] != '{' {
-		// The key of an inline service can be before it, and its end after.
-		return []string{v, strings.TrimRight(v, "}] ")}
+// envEntries are the paths of an env_file key with value after it and the
+// lines under it, without comments. ok is false when they are written in a
+// way it does not know.
+func envEntries(value string, under []string) (paths []string, ok bool) {
+	under = slices.DeleteFunc(slices.Clone(under), func(l string) bool { return strings.TrimSpace(l) == "" })
+	if value != "" {
+		paths, rest, ok := envValue(value, false)
+		return paths, ok && rest == "" && len(under) == 0
 	}
-	return inlinePart.FindAllString(v, -1)
+	// item is set in an item that is a map, which goes on over lines.
+	item := false
+	for _, l := range under {
+		t := strings.TrimSpace(l)
+		if t[0] == '-' {
+			if len(t) < 2 || t[1] != ' ' && t[1] != '\t' {
+				return nil, false
+			}
+			t, item = strings.TrimSpace(t[1:]), false
+			if t[0] == '{' {
+				path, rest, ok := envMap(t)
+				if !ok || rest != "" {
+					return nil, false
+				}
+				paths = append(paths, path)
+				continue
+			}
+			item = envItemKey.MatchString(t)
+			if !item {
+				path, rest, ok := envScalar(t, false)
+				if !ok || rest != "" {
+					return nil, false
+				}
+				paths = append(paths, path)
+				continue
+			}
+		}
+		m := envItemKey.FindStringSubmatch(t)
+		if !item || m == nil {
+			return nil, false
+		}
+		v, rest, ok := envScalar(m[2], false)
+		if !ok || rest != "" {
+			return nil, false
+		}
+		if m[1] == "path" {
+			paths = append(paths, v)
+		}
+	}
+	return paths, true
+}
+
+// envValue reads an entry, or an inline list of them, and what follows it.
+func envValue(s string, inline bool) (paths []string, rest string, ok bool) {
+	if !strings.HasPrefix(s, "[") {
+		path, rest, ok := envScalar(s, inline)
+		return []string{path}, rest, ok
+	}
+	for s = strings.TrimSpace(s[1:]); s != "" && s[0] != ']'; {
+		read := envMap
+		if s[0] != '{' {
+			read = func(s string) (string, string, bool) { return envScalar(s, true) }
+		}
+		path, rest, ok := read(s)
+		if !ok {
+			return nil, "", false
+		}
+		paths = append(paths, path)
+		if next, more := strings.CutPrefix(rest, ","); more {
+			s = strings.TrimSpace(next)
+		} else if s = rest; !strings.HasPrefix(s, "]") {
+			return nil, "", false
+		}
+	}
+	if s == "" {
+		// It goes on over the next lines.
+		return nil, "", false
+	}
+	return paths, strings.TrimSpace(s[1:]), true
+}
+
+// envMap reads an inline map with the path of an env file, as envValue does.
+func envMap(s string) (path, rest string, ok bool) {
+	for s = strings.TrimSpace(s[1:]); s != "" && s[0] != '}'; {
+		m := envItemKey.FindStringSubmatch(s)
+		if m == nil {
+			return "", "", false
+		}
+		v, rest, ok := envScalar(m[2], true)
+		if !ok {
+			return "", "", false
+		}
+		if m[1] == "path" {
+			path = v
+		}
+		if next, more := strings.CutPrefix(rest, ","); more {
+			s = strings.TrimSpace(next)
+		} else if s = rest; !strings.HasPrefix(s, "}") {
+			return "", "", false
+		}
+	}
+	if s == "" || path == "" {
+		return "", "", false
+	}
+	return path, strings.TrimSpace(s[1:]), true
+}
+
+// envScalar reads a plain or quoted text, without escapes, as envValue does.
+func envScalar(s string, inline bool) (v, rest string, ok bool) {
+	if s == "" || strings.ContainsRune("&*!|>%@`?[]{},", rune(s[0])) || strings.HasPrefix(s, "- ") {
+		return "", "", false
+	}
+	if q := s[0]; q == '"' || q == '\'' {
+		end := strings.IndexByte(s[1:], q) + 1
+		if end == 0 || q == '"' && strings.Contains(s[:end], `\`) || strings.HasPrefix(s[end+1:], "'") {
+			return "", "", false
+		}
+		return s[1:end], strings.TrimSpace(s[end+1:]), true
+	}
+	end := len(s)
+	if i := strings.IndexAny(s, "[]{},"); i >= 0 {
+		if !inline {
+			return "", "", false
+		}
+		end = i
+	}
+	v = strings.TrimSpace(s[:end])
+	if strings.Contains(v, ": ") || strings.Contains(v, ":\t") || strings.HasSuffix(v, ":") {
+		return "", "", false
+	}
+	return v, s[end:], true
 }
 
 var (
-	// inlinePart is a part of an inline list or map.
-	inlinePart = regexp.MustCompile(`\s*(?:[^\[\]{},"']*:\s*)?(?:"[^"]*"|'[^']*')|[^\[\]{},]+`)
 	// variable is a variable in a value as written.
-	variable = regexp.MustCompile(`\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*`)
-	// envFileKey is a line with the key env_file, alone or in an inline map.
-	envFileKey = regexp.MustCompile(`^(?:[^#]*[\s{,])?["']?env_file["']?\s*:\s*(.*)$`)
+	variable = regexp.MustCompile(`\$\{[^}\n]*\}|\$[A-Za-z_][A-Za-z0-9_]*`)
+	// envFileWord is env_file where it can be a key, and envFileKey a line
+	// with that key, what is before it and its value.
+	envFileWord = regexp.MustCompile(`(?:^|[\s{,?])["']?env_file["']?\s*(?::|$)`)
+	envFileKey  = regexp.MustCompile(`^(|.*[\s{,])["']?env_file["']?\s*:(?:\s+(.*))?$`)
+	// envItemKey is a key of an env_file item, with what follows it.
+	envItemKey = regexp.MustCompile(`^["']?(path|required|format)["']?\s*:\s+(.*)$`)
 )
 
 // serviceBlocks cuts the blocks of the services out of a Compose file as it

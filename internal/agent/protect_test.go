@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -266,7 +268,8 @@ func TestPlanProtected(t *testing.T) {
 // as any other, and a dry run only counts it (R27).
 func TestNewEnvFileStaysOut(t *testing.T) {
 	const file = "h1/50-apps/docker-compose.yml"
-	for _, entry := range []string{"env_file: ./runtime.cfg", "env_file:\n    # what it runs with\n    - ./runtime.cfg", "env_file: [\"./runtime.cfg\"]"} {
+	for _, entry := range []string{"env_file: ./runtime.cfg", "env_file:\n    # what it runs with\n    - ./runtime.cfg", "env_file: [\"./runtime.cfg\"]",
+		"env_file: [ { path: ./runtime.cfg, required: true } ]", "env_file: ./runtime.cfg\t# what it runs with", "env_file: [\n      ./runtime.cfg\n    ]"} {
 		testNewEnvFile(t, file, entry)
 	}
 }
@@ -285,5 +288,82 @@ func testNewEnvFile(t *testing.T, file, entry string) {
 	g, err := h.api.agent.ServiceGit(t.Context(), r, "50-apps", "web")
 	if err != nil || strings.Contains(g.Diff, "not-for-the-page") || g.EnvFiles != 1 {
 		t.Errorf("%+v, %v", g, err)
+	}
+}
+
+// What a sync brings up and records is the commit it is for: it stops when
+// someone works in the checkout after it was brought up to Git.
+func TestSyncCheckoutChanged(t *testing.T) {
+	const edited = "1 tracked file in the checkout changed during the sync"
+	edit := func(h *guardedHost) {
+		if err := os.WriteFile(filepath.Join(h.clone, "h1/shared/x"), []byte("mine\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// onMerge runs before or after Git brings the checkout forward.
+	onMerge := func(h *guardedHost, before, after func()) {
+		run := h.api.agent.repo.Run
+		h.api.agent.repo.Run = func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, string, error) {
+			if args[0] != "merge" {
+				return run(ctx, dir, env, name, args...)
+			}
+			before()
+			defer after()
+			return run(ctx, dir, env, name, args...)
+		}
+	}
+	none := func() {}
+	for name, c := range map[string]struct {
+		commit bool
+		during func(*guardedHost)
+		ups    []string
+		want   string
+	}{
+		"a commit before the fast-forward": {true, func(h *guardedHost) {
+			onMerge(h, func() {
+				h.git(h.clone, "pull", "-q")
+				h.commit(h.clone, map[string]string{"h1/shared/x": "mine\n"})
+			}, none)
+		}, nil, "the checkout moved to "},
+		"an edit after the fast-forward":  {true, func(h *guardedHost) { onMerge(h, none, func() { edit(h) }) }, nil, edited},
+		"an edit with nothing new in Git": {false, func(h *guardedHost) { h.asked = func() error { edit(h); return nil } }, nil, edited},
+		"an edit while the stack comes up": {false, func(h *guardedHost) {
+			up := h.api.agent.up
+			h.api.agent.up = func(ctx context.Context, stack string, args ...string) error {
+				edit(h)
+				return up(ctx, stack, args...)
+			}
+		}, []string{""}, edited},
+	} {
+		for _, force := range []bool{false, true} {
+			if force && len(c.ups) > 0 {
+				// Force makes every container at once.
+				continue
+			}
+			h := newGuardedHost(t, "", "")
+			h.binds["50-apps"] = []string{"shared"}
+			if len(c.ups) > 0 {
+				h.started["50-apps"] = []time.Time{time.Now().Add(-time.Hour)}
+			}
+			if c.commit {
+				h.commit(h.upstream, map[string]string{"h1/50-apps/docker-compose.yml": "b\n"})
+			}
+			if err := h.api.fetchNow(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			req := protocol.SyncRequest{User: "tester", Force: force}
+			run, lock, err := h.api.startWith("50-apps", req, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.during(h)
+			run = h.api.finishWith(run, req, lock, h.api.fetchNow)
+			if run.Result != history.Failed || !strings.Contains(run.Err, c.want) || !slices.Equal(h.ups, c.ups) {
+				t.Errorf("%s, force %v: %s %q, up %q", name, force, run.Result, run.Err, h.ups)
+			}
+			if d, err := h.api.agent.history.Deployed("50-apps"); err != nil || d != nil {
+				t.Errorf("%s, force %v: recorded %+v, %v", name, force, d, err)
+			}
+		}
 	}
 }

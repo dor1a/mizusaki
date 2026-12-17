@@ -57,6 +57,9 @@ func report() protocol.Report {
 	}
 }
 
+// gone is set when Git of the fake agent has no service any more.
+var gone bool
+
 // edit changes the report the fake agent sends, and editPlan its dry run,
 // when a test sets them.
 var (
@@ -144,7 +147,7 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 			json.NewEncoder(w).Encode(history.Run{ID: "r3", Stack: "50-apps", User: req.User, Started: now, Result: history.Running,
 				Steps: []history.Step{{Name: history.StepLock, State: history.StepDone, Started: now, Finished: now}}})
 		case "GET /api/v1/stacks/50-apps/services/web/git":
-			json.NewEncoder(w).Encode(protocol.ServiceGit{File: "50-apps/docker-compose.yml", Commit: "bbbbbbbbbb", From: "aaaaaaaaaa",
+			json.NewEncoder(w).Encode(protocol.ServiceGit{Gone: gone, File: "50-apps/docker-compose.yml", Commit: "bbbbbbbbbb", From: "aaaaaaaaaa",
 				Desired: "  web:\n    image: app:${TAG}\n",
 				Diff:    "diff --git a/h/50-apps/docker-compose.yml b/h/50-apps/docker-compose.yml\n--- a/h/50-apps/docker-compose.yml\n+++ b/h/50-apps/docker-compose.yml\n@@ -1,2 +1,2 @@\n   web:\n-    image: app:1\n+    image: app:${TAG}\n"})
 		case "POST /api/v1/stacks/50-apps/pause":
@@ -906,5 +909,24 @@ func TestProtected(t *testing.T) {
 	}
 	if node := body("/apps/up/50-apps/node?key=orphan/0123456789ab"); !strings.Contains(node, "Prune removes nothing of this application while") {
 		t.Errorf("the panel of the container: %s", node)
+	}
+
+	// Nor does the rest of the pages say that prune removes one.
+	const removes, keeps = "A sync with prune removes its containers.", "It is protected, so prune does not remove its containers"
+	const all, not = "A sync removes the containers of services gone from Git", "Prune is on, but a sync removes no container while a protected one"
+	for _, protected := range []bool{true, false} {
+		edit = func(r *protocol.Report) {
+			r.Stacks[1].Prune, r.Stacks[1].Orphans[0].Protected = true, protected
+			r.Stacks[1].Services[0].Name, r.Stacks[1].Services[0].Protected = "web", protected
+		}
+		gone = true
+		node, list := body("/apps/up/50-apps/node?key=svc/web"), body("/list")
+		gone = false
+		if strings.Contains(node, keeps) != protected || strings.Contains(node, removes) == protected {
+			t.Errorf("protected %v, Desired: %s", protected, node)
+		}
+		if strings.Contains(list, not) != protected || strings.Contains(list, all) == protected {
+			t.Errorf("protected %v, the list: %s", protected, list)
+		}
 	}
 }

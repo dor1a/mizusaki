@@ -217,7 +217,7 @@
 {{if eq .AutoKey "Paused"}}<span class="warn-text" title="{{tf "Automatic sync paused by %s %s" .Paused.User (ago .Paused.At)}}">{{t "Paused"}}</span>
 {{- else if eq .AutoKey "On"}}<span title="{{t "Synced on its own after each fetch"}}">{{t "On"}}</span>
 {{- else}}{{t "Off"}}{{if .OnHost}} <span class="tag" title="{{t "Brought up on the host, not synced from here"}}">{{t "manual"}}</span>{{end}}{{end}}
-{{- if .Prune}} <span class="tag" title="{{t "A sync removes the containers of services gone from Git"}}">{{t "prune"}}</span>{{end}}
+{{- if .Prune}} <span class="tag" title="{{if and .Orphans (not .Prunable)}}{{t "Prune is on, but a sync removes no container while a protected one is among those of services gone from Git"}}{{else}}{{t "A sync removes the containers of services gone from Git"}}{{end}}">{{t "prune"}}</span>{{end}}
 {{- end}}
 
 {{define "where" -}}

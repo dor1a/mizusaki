@@ -202,7 +202,7 @@
 {{with .GitErr}}<p class="msg bad">{{tf "What Git has could not be read: %s" .}}</p>{{end}}
 {{with .Git}}
 <p class="muted small"><code>{{.File}}</code> {{t "at"}} <code>{{short .Commit}}</code>{{t ", as written: variables stay as"}} <code>${...}</code>.{{if .Whole}} {{t "The service could not be cut out of it, so this is the whole file."}}{{end}}</p>
-{{if .Gone}}<p class="msg">{{t "Git no longer has this service. A sync with prune removes its containers."}}</p>
+{{if .Gone}}<p class="msg">{{if and $.SvcStatus $.SvcStatus.Protected}}{{t "Git no longer has this service. It is protected, so prune does not remove its containers: remove them on the host."}}{{else}}{{t "Git no longer has this service. A sync with prune removes its containers."}}{{end}}</p>
 {{else}}<pre class="code">{{.Desired}}</pre>{{end}}
 {{end}}
 {{- end}}

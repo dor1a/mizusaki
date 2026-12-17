@@ -254,11 +254,40 @@ services:
     - ./ten.cfg # the tenth
   g:
     env_file: /docker/compose/up/nine.cfg
+  j:
+    env_file: [ { path: ./eleven.cfg, required: true }, ./twelve.cfg ]
+  k:
+    env_file: ./thirteen.cfg	# after a tab
+  l:
+    env_file:	"./fourteen.cfg"
+  m:
+    env_file:
+      -	'./fifteen.cfg'	# after a tab
+      - required: false
+        path: ./sixteen.cfg
+  n: {"image": "a # b", env_file: [./seventeen.cfg, {path: "./eighteen.cfg"}], command: x}
+  o:
+    env_file: &o
+      - ./nineteen.cfg
+  p:
+    volumes: [./env_file:/y]
+    env_file: *o
     # env_file: ./not.cfg
     volumes:
       - ./mounted.cfg:/x
 `
-	is := a.envFiles(text, "h1/", "50-apps")
+	is, sure := a.envFiles(text, "h1/", "50-apps")
+	if !sure {
+		t.Fatal("not sure")
+	}
+	for _, n := range []string{"eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"} {
+		if !is("h1/50-apps/" + n + ".cfg") {
+			t.Errorf("%s.cfg is none", n)
+		}
+	}
+	if is, sure := a.envFiles(strings.ReplaceAll(text, "\n", "\r\n"), "h1/", "50-apps"); !sure || !is("h1/50-apps/one.cfg") || !is("h1/50-apps/ten.cfg") || !is("h1/50-apps/nineteen.cfg") {
+		t.Error("with CRLF")
+	}
 	for f, want := range map[string]bool{
 		"h1/50-apps/one.cfg": true, "h1/50-apps/two.cfg": true, "h1/up/three.cfg": true, "h1/50-apps/four.cfg": true, "h1/50-apps/five.cfg": true,
 		"h1/50-apps/six.cfg": true, "h1/50-apps/shared.cfg": true, "h1/50-apps/any.cfg2": true, "h1/50-apps/in-x/seven.cfg": true,
@@ -268,6 +297,26 @@ services:
 		if got := is(f); got != want {
 			t.Errorf("%s: %v", f, got)
 		}
+	}
+}
+
+// What is written in a way that is not read leaves every file out (R27).
+func TestEnvFilesUnsure(t *testing.T) {
+	a := &Agent{dir: "/docker/compose"}
+	for _, entry := range []string{
+		"env_file: [\n      ./x.cfg\n    ]", "env_file:\n      [./x.cfg]", "env_file:\n      ./x.cfg", "env_file: ./x\n      .cfg",
+		"env_file: \"./\\x78.cfg\"", "env_file: './it''s.cfg'", "env_file: !override [./x.cfg]", "env_file: |-\n      ./x.cfg", "env_file: *none",
+		"env_file: [*one]", "env_file:\n      - *one", "env_file:\n      - &one ./x.cfg", "env_file:\n      -\n        path: ./x.cfg", "env_file:\n      - path:\n          ./x.cfg",
+		"env_file: [{\"path\":\"./x.cfg\"}]", "? env_file\n    : ./x.cfg", "env_file: ./${A:-${B}}", "env_file: ~/x.cfg", "env_file: {path: ./x.cfg}",
+		"image: y, env_file: ./x.cfg, a: b", "a: {env_file: ./x.cfg}, b: {env_file: ./y.cfg}", "env_file: ./x.cfg,", "env_file: &e\t!!seq [./x.cfg]",
+	} {
+		is, sure := a.envFiles("services:\n  web:\n    "+entry+"\n", "h1/", "50-apps")
+		if sure && !is("h1/50-apps/x.cfg") {
+			t.Errorf("%q", entry)
+		}
+	}
+	if is, sure := a.envFiles("services:\n  web:\n    image: a # no env_file: here\n    volumes: [./env_file:/x]\n    env_file:\n", "h1/", "50-apps"); !sure || is("h1/50-apps/x.cfg") {
+		t.Error("none is read as one")
 	}
 }
 
