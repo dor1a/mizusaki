@@ -123,7 +123,7 @@ func TestMessagesState(t *testing.T) {
 }
 
 // The settings answer says how the agent is set up and what the settings in
-// Git match on the host, and holds no webhook address (R43).
+// Git match on the host, and shows the webhook without its token (R43).
 func TestSettingsAnswer(t *testing.T) {
 	f := newFollower(t)
 	f.api.agent.now = func() time.Time { return time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) }
@@ -139,7 +139,7 @@ func TestSettingsAnswer(t *testing.T) {
 	}
 	var got protocol.Settings
 	body := get(t, api, protocol.PathSettings, &got)
-	if strings.Contains(body, token) || strings.Contains(body, "discord.com") {
+	if strings.Contains(body, token) || got.Webhook != "https://discord.com/api/webhooks/1/…" {
 		t.Errorf("the webhook: %s", body)
 	}
 	if !got.Discord || got.Branch != "main" || got.Poll != "1m0s" || got.Dir != "/docker/compose" || got.WebURL != c.WebURL || got.File.Commit == "" || got.File.Err != "" {

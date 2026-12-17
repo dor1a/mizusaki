@@ -16,7 +16,6 @@
 <body hx-headers='{"{{langHeader}}": "{{lang}}"}' data-asking="{{t "Asking…"}}" data-loading="{{t "Loading"}}" data-close="{{t "Close"}}" data-fold="{{t "Fold"}}" data-unfold="{{t "Unfold"}}" data-light="{{t "Switch to light mode"}}" data-dark="{{t "Switch to dark mode"}}">
 {{if eq .Page "notice"}}
 <main class="solo">
-{{template "lang-menu" .}}
 {{else}}
 <div class="layout">
 <aside class="sidebar">
@@ -40,14 +39,14 @@
   </div>
 </aside>
 <main class="content">
-{{template "lang-menu" .}}
 {{end}}
 {{- end}}
 
-{{/* The globe at the top right of every page (R54). It opens without scripts. */}}
+{{/* The globe at the bottom right of every page, over the light and dark
+     switch (R54). It opens without scripts. */}}
 {{define "lang-menu" -}}
 <details class="lang-menu" id="lang-menu">
-  <summary class="icon-btn" title="{{t "Language"}}" aria-label="{{t "Language"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg></summary>
+  <summary class="fab" title="{{t "Language"}}" aria-label="{{t "Language"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg></summary>
   <form method="post" action="/lang">
     <input type="hidden" name="back" value="{{.Back}}">
     {{range langs}}<button type="submit" name="lang" value="{{.Code}}"{{if .Current}} aria-current="true" disabled{{end}}><span>{{.Name}}</span>{{if .Current}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}</button>{{end}}
@@ -58,10 +57,13 @@
 {{define "bottom" -}}
 </main>
 {{if ne .Page "notice"}}</div>{{end}}
-<button type="button" id="mode-toggle" class="mode-fab" hidden>
+<div class="fabs">
+{{template "lang-menu" .}}
+<button type="button" id="mode-toggle" class="fab" hidden>
   <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg>
   <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.6A8.2 8.2 0 0 1 9.4 4a8.2 8.2 0 1 0 10.6 10.6z"/></svg>
 </button>
+</div>
 </body>
 </html>
 {{- end}}
@@ -76,6 +78,8 @@
   <a class="btn" id="refresh-apps" href="{{.List.Href}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4"/></svg>{{t "Refresh apps"}}</a>
 </div>
 <div class="cards" id="cards"></div>
+<div id="map"></div>
+<hr class="part">
 <form class="filters" id="filters" action="/" method="get" hx-get="/list" hx-target="#apps" hx-sync="#apps:replace" hx-trigger="change, input delay:300ms from:#f-q, submit">
   <label>{{t "Host"}} <select name="host"><option value="">{{t "All"}}</option>{{range .Hosts}}<option{{if eq . $.List.Host}} selected{{end}}>{{.}}</option>{{end}}</select></label>
   <label>{{t "Sync"}} <select name="sync"><option value="">{{t "All"}}</option>{{range keys "sync"}}<option{{if eq . $.List.Sync}} selected{{end}}>{{.}}</option>{{end}}</select></label>
@@ -141,12 +145,35 @@
   </div>
   {{end}}
 </div>
+{{template "map" .Map}}
 <span id="git-tip" hx-swap-oob="true">{{with .Tip}}<span class="chip" title="{{with .Commit}}{{.Author}}: {{first .Subject}}{{else}}{{.ID}}{{end}}">{{tf "Git %s" .Branch}} <code>{{short .ID}}</code>{{with .Commit}} {{ago .Time}}{{end}}</span>{{end}}</span>
 <nav class="side-hosts" id="side-hosts" aria-label="{{t "Hosts"}}" hx-swap-oob="true">
   <h3>{{t "Hosts"}}</h3>
-  {{range .Side}}<a href="/?host={{.Name}}"{{if eq .Name $.Query.Host}} aria-current="true"{{end}}><span class="hn">{{.Name}}</span>{{if .Err}}<span class="count" title="{{t "The agent does not answer"}}">!</span>{{else if .Look}}<span class="count" title="{{tf "%s need a look" (many .Look "application")}}">{{.Look}}</span>{{end}}</a>
+  {{range .Side}}<a href="/?host={{.Name}}"{{if eq .Name $.Query.Host}} aria-current="true"{{end}}><span class="hn">{{.Name}}</span>{{if .Err}}<span class="count" title="{{t "The agent does not answer"}}">!</span>{{else if .Look}}<span class="count" title="{{if eq .Look 1}}{{t "1 application needs a look"}}{{else}}{{tf "%s need a look" (many .Look "application")}}{{end}}">{{.Look}}</span>{{end}}</a>
   {{end}}
 </nav>
+{{- end}}
+
+{{define "map" -}}
+<section class="map" id="map" hx-swap-oob="true" data-key="{{.Key}}" aria-label="{{t "From Git to the hosts"}}">
+  <svg class="map-links" aria-hidden="true"></svg>
+  <div class="map-git">
+    <div class="map-name">{{or .Repo (t "Git")}}</div>
+    <div class="map-sub">{{with .Tip}}{{.Branch}} <code>{{short .ID}}</code> <span class="map-when">{{with .Commit}}{{ago .Time}}{{end}}</span>{{else}}{{t "Nothing fetched yet"}}{{end}}</div>
+  </div>
+  <div class="map-hosts">
+    {{range .Hosts}}
+    <div class="map-host m-{{.State}}{{if .Dim}} dim{{end}}" data-link="{{.Link}}">
+      <div class="map-head">
+        <span class="map-dot"></span>
+        <a class="map-name" href="{{.Href}}" data-f="host" data-v="{{.Name}}">{{.Name}}</a>
+        <span class="map-sub">{{if .Syncing}}{{tf "syncing %s" .Syncing}}{{else if eq .State "down"}}{{t "not answering"}}{{else if eq .State "none"}}{{t "Asking…"}}{{else if eq .Link "down"}}{{t "cannot read Git"}}{{else if .Look}}{{if eq .Look 1}}{{t "1 application needs a look"}}{{else}}{{tf "%s need a look" (many .Look "application")}}{{end}}{{else if .Apps}}{{t "all as in Git"}}{{else}}{{t "No applications on this host."}}{{end}}</span>
+      </div>
+      {{with .Apps}}<div class="map-apps">{{range .}}<a class="map-app m-{{.State}}{{if .Dim}} dim{{end}}" href="/apps/{{seg .Host}}/{{seg .Name}}" title="{{.Sync}}, {{.Health}}"><b>{{.Name}}</b><span>{{many .Services "service"}}</span></a>{{end}}</div>{{end}}
+    </div>
+    {{end}}
+  </div>
+</section>
 {{- end}}
 
 {{define "app-row" -}}
@@ -219,6 +246,7 @@
     <span class="muted small hint tree-only">{{t "Drag to move, wheel to zoom"}}</span>
   </div>
   <div class="tree-pane" id="tree-pane"><div class="world" id="tree-world"><svg class="edges" id="tree-edges" aria-hidden="true"></svg></div></div>
+  <div class="tree-grip tree-only" id="tree-grip" role="separator" aria-orientation="horizontal" aria-valuemin="240" aria-valuemax="3000" aria-valuenow="640" tabindex="0" title="{{t "Drag to change the height, double-click for the usual one"}}" aria-label="{{t "Height of the tree"}}"></div>
   <div id="svc-list" class="list-only"></div>
 </section>
 <div id="tree-src" hidden></div>

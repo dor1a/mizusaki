@@ -23,6 +23,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/compose"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/httpd"
+	"github.com/dor1a/mizusaki/internal/notify"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/status"
 )
@@ -111,6 +112,9 @@ func NewAPI(a *Agent, c Config, token string, log *slog.Logger) (*API, error) {
 	s := &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit, syncLimit: syncLimit, teller: newTeller(c),
 		watches: map[string]*history.Watch{}, fine: map[string]string{}, cleared: map[string]string{}}
 	s.setup = protocol.Settings{Agent: buildinfo.Version, Dir: c.Dir, EnvFile: c.EnvFile, Data: c.Data, Discord: c.Webhook != "", WebURL: c.WebURL}
+	if c.Webhook != "" {
+		s.setup.Webhook = notify.Redact(c.Webhook)
+	}
 	if c.Repo != "" {
 		s.setup.Branch = c.Branch
 	}

@@ -106,6 +106,8 @@ func (q listQuery) toggle(key, value string) listQuery {
 		return value
 	}
 	switch key {
+	case "host":
+		q.Host = flip(q.Host)
 	case "sync":
 		q.Sync = flip(q.Sync)
 	case "health":
@@ -266,6 +268,7 @@ type listView struct {
 	Next    string
 	Legends []legend
 	Tip     *tipView
+	Map     mapView
 }
 
 // ClearHref is the list without filters, as list or tiles as it is now.
@@ -386,15 +389,9 @@ func buildList(parts []hostPart, q listQuery) listView {
 		for _, a := range p.All {
 			v.Services += len(a.Services)
 		}
-		if src := p.Report.Source; src != nil && src.Commit != "" && (v.Tip == nil || src.Fetched.At.After(v.Tip.At)) {
-			v.Tip = &tipView{Branch: src.Branch, ID: src.Commit, At: src.Fetched.At}
-			if c, ok := p.Report.Commits[src.Commit]; ok {
-				v.Tip.Commit = &c
-			}
-		}
 		v.Hosts = append(v.Hosts, *p)
 	}
-	v.Side = parts
+	v.Side, v.Tip, v.Map = parts, newestTip(v.Hosts), buildMap(parts, q)
 	for _, l := range []struct {
 		title, key string
 		keys       []string

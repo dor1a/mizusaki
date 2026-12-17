@@ -14,6 +14,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/docker"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
+	"github.com/dor1a/mizusaki/internal/status"
 )
 
 // errNoService is a service a stack does not have.
@@ -235,9 +236,10 @@ func (a *Agent) mountsOf(ctx context.Context, stack string, w compose.Written, s
 			}
 		}
 	}
+	ignored := svc != nil && svc.Labels[status.FilesLabel] == status.FilesIgnore
 	var out []protocol.Mount
 	for n, v := range w.Volumes {
-		m := protocol.Mount{Type: v.Type, Source: v.Source, Target: v.Target, ReadOnly: v.ReadOnly, Tracked: -1, Changed: -1}
+		m := protocol.Mount{Type: v.Type, Source: v.Source, Target: v.Target, ReadOnly: v.ReadOnly, Tracked: -1, Changed: -1, Ignored: ignored}
 		if v.Type == "bind" {
 			m.Source = a.written(stack, v.Source)
 		}

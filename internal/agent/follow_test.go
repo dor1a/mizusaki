@@ -405,6 +405,15 @@ func TestReview2Agent(t *testing.T) {
 	if f.get("/api/v1/stacks/50-apps/mounts", &m); len(m["web"]) != 2 || m["web"][0].Tracked != -1 || m["web"][1].Tracked != 1 {
 		t.Errorf("18: %+v", m)
 	}
+	// Only the mounts of a service with the label are marked as ignored.
+	if m["web"][1].Ignored {
+		t.Errorf("ignored without the label: %+v", m)
+	}
+	f.labels["50-apps"] = `{"mizusaki.files":"ignore"}`
+	m = nil
+	if f.get("/api/v1/stacks/50-apps/mounts", &m); len(m["web"]) != 2 || !m["web"][1].Ignored || m["web"][1].Tracked != 1 {
+		t.Errorf("with the label: %+v", m)
+	}
 }
 
 // TestMountRecord has a file a container mounts go, when what the last sync

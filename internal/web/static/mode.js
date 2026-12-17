@@ -30,7 +30,7 @@
   // such scripts, and its own address may work only once.
   document.addEventListener("submit", function (e) {
     var form = e.target;
-    if (!form.closest || !form.closest(".lang-menu") || form.closest("main.solo")) return;
+    if (!form.closest || !form.closest(".lang-menu") || document.querySelector("main.solo")) return;
     var back = form.querySelector('input[name="back"]');
     if (back) back.value = location.pathname + location.search;
   }, true);

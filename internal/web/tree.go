@@ -63,7 +63,9 @@ func (s *Server) tree(v appView, mounts protocol.Mounts) []treeNode {
 				Health: c.Health, Sync: string(c.Sync), Tags: s.ctrTags(c)})
 		}
 		for _, m := range mounts[sv.Name] {
-			if m.Type != "bind" || m.Tracked <= 0 {
+			// Files whose changes do not count say nothing here. The panel of
+			// the service still lists their mount.
+			if m.Type != "bind" || m.Tracked <= 0 || m.Ignored {
 				continue
 			}
 			f := treeNode{Key: "file/" + sv.Name + "/" + m.Target, Parent: key, Kind: "file", Name: strings.TrimPrefix(m.Source, "./"), Title: m.Source + " → " + m.Target}

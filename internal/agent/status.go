@@ -423,13 +423,31 @@ func (a *Agent) one(ctx context.Context, name string) (status.Stack, compose.Pro
 // with Git.
 const maxOwn = 50
 
+// repoName is the last part of the path of a repository's URL, without .git,
+// and "" when it cannot be told from the rest: a URL can hold a password.
+func repoName(repo string) string {
+	if strings.Contains(repo, "://") {
+		u, err := url.Parse(repo)
+		if err != nil {
+			return ""
+		}
+		repo = u.Path
+	} else if _, path, ok := strings.Cut(repo, "]:"); ok {
+		repo = path
+	} else if host, path, ok := strings.Cut(repo, ":"); ok && !strings.Contains(host, "/") {
+		repo = path
+	}
+	repo = strings.TrimRight(repo, "/")
+	return strings.TrimSuffix(repo[strings.LastIndex(repo, "/")+1:], ".git")
+}
+
 // follow says how the checkout stands to the branch in Git, as last fetched.
 // Behind is 0 whenever the two cannot be compared.
 func (a *Agent) follow(ctx context.Context, c git.Checkout) *protocol.Source {
 	if a.source == nil {
 		return nil
 	}
-	s := &protocol.Source{Branch: a.source.Branch}
+	s := &protocol.Source{Repo: repoName(a.source.URL), Branch: a.source.Branch}
 	var err error
 	if s.Fetched, err = a.source.Fetched(); err != nil {
 		s.Err = err.Error()

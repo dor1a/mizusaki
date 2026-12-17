@@ -62,7 +62,7 @@ func TestQuickLook(t *testing.T) {
 		return w
 	}
 	body := get("/list?quick").Body.String()
-	if len(asked) != 1 || !asked[0] || strings.Count(body, "Asking…") != 1 || strings.Count(body, `"chip bad">not answering`) != 1 || !strings.Contains(body, "/apps/quick/50-apps") {
+	if len(asked) != 1 || !asked[0] || strings.Count(body, `"chip">Asking…`) != 1 || strings.Count(body, `"map-sub">Asking…`) != 1 || strings.Count(body, `"chip bad">not answering`) != 1 || !strings.Contains(body, "/apps/quick/50-apps") {
 		t.Errorf("the first look, last asked %v:\n%s", asked, body)
 	}
 	// Each first look has the page ask on, as the list does not.
@@ -136,7 +136,8 @@ func TestStatusButtonsAreNotLost(t *testing.T) {
 	}
 }
 
-// The language menu is at the top of every page, and nowhere else.
+// The language menu is over the light and dark switch on every page, and
+// nowhere else.
 func TestLangMenuOnEveryPage(t *testing.T) {
 	h := pages(t, nil)
 	for _, path := range []string{"/", "/apps/up/50-apps", "/notifications", "/settings", "/apps/none/x"} {
@@ -146,8 +147,8 @@ func TestLangMenuOnEveryPage(t *testing.T) {
 		if n := strings.Count(body, `action="/lang"`); n != 1 {
 			t.Errorf("%s (%d) has %d language menus", path, w.Code, n)
 		}
-		if menu, main := strings.Index(body, `id="lang-menu"`), strings.Index(body, "<main"); menu < main {
-			t.Errorf("%s: the menu is not in the page", path)
+		if fabs, menu, mode := strings.Index(body, `class="fabs"`), strings.Index(body, `id="lang-menu"`), strings.Index(body, `id="mode-toggle"`); fabs < strings.Index(body, "</main>") || menu < fabs || mode < menu {
+			t.Errorf("%s: the menu is not over the switch", path)
 		}
 	}
 }

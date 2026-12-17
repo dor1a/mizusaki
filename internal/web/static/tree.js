@@ -262,19 +262,73 @@
       ty = b.h * s + 48 > H ? H / 2 - (root.ty + NH / 2) * s : (H - b.h * s) / 2 - b.y0 * s;
       apply();
     }
+    // whole is the scale at which all of the tree shows in the pane, however
+    // big it is.
+    function whole() {
+      var b = bbox();
+      var f = b.w > 0 && b.h > 0 ? Math.min((pane.clientWidth - 48) / b.w, (pane.clientHeight - 48) / b.h, 1) : 1;
+      return f > 0 ? f : 1;
+    }
     // fit makes the scale at which the whole tree fits the pane its 100%, and
     // centers the tree at it. A hidden pane waits until it shows.
     function fit() {
-      var W = pane.clientWidth, H = pane.clientHeight;
-      if (!W || !root) { needFit = true; return; }
+      if (!pane.clientWidth || !root) { needFit = true; return; }
       needFit = false;
-      var b = bbox();
-      // However big the tree, all of it shows at 100%.
-      var f = b.w > 0 && b.h > 0 ? Math.min((W - 48) / b.w, (H - 48) / b.h, 1) : 1;
-      unit = f > 0 ? f : 1;
-      s = unit;
+      s = unit = whole();
       center();
     }
+
+    // The grip under the pane sets its height, and the browser keeps it for
+    // every application. A tree shown at 100% fits the new height, and one
+    // zoomed in keeps its scale as far as the zoom goes. null is the usual
+    // height.
+    var grip = $("#tree-grip"), HKEY = "mizusaki-tree-height", HMIN = 240, HMAX = 3000, pull = null;
+    // zoomed is the scale to keep, 0 for a tree at 100%. A pull keeps the one
+    // it started with, however far the zoom let it go on the way.
+    function zoomed() { return Math.abs(s - unit) < 1e-6 ? 0 : s; }
+    function setHeight(h, write, scale) {
+      if (scale === undefined) scale = zoomed();
+      if (h !== null) h = clamp(Math.round(h), HMIN, HMAX);
+      pane.style.minHeight = h ? "0" : "";
+      pane.style.height = h ? h + "px" : "";
+      if (root && pane.clientWidth) {
+        if (!scale) fit();
+        else { unit = whole(); zoomAt(scale, pane.clientWidth / 2, pane.clientHeight / 2); }
+      }
+      if (!write) return;
+      try {
+        if (h) localStorage.setItem(HKEY, h);
+        else localStorage.removeItem(HKEY);
+      } catch (err) { /* it is set for this page alone */ }
+    }
+    function endPull(e) {
+      if (!pull || e.pointerId !== pull.id) return;
+      var was = pull;
+      pull = null;
+      grip.classList.remove("on");
+      if (was.moved) setHeight(pane.offsetHeight, true, was.scale);
+    }
+    grip.addEventListener("pointerdown", function (e) {
+      if (pull || e.button !== 0) return;
+      e.preventDefault();
+      pull = { y: e.pageY, h: pane.offsetHeight, id: e.pointerId, scale: zoomed(), moved: false };
+      grip.classList.add("on");
+      try { grip.setPointerCapture(e.pointerId); } catch (err) { /* not captured */ }
+    });
+    grip.addEventListener("pointermove", function (e) {
+      if (!pull || e.pointerId !== pull.id) return;
+      if (e.pageY !== pull.y) pull.moved = true;
+      if (pull.moved) setHeight(pull.h + e.pageY - pull.y, false, pull.scale);
+    });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (type) { grip.addEventListener(type, endPull); });
+    grip.addEventListener("dblclick", function () { setHeight(null, true); });
+    grip.addEventListener("keydown", function (e) {
+      var by = { ArrowUp: -40, ArrowDown: 40 }[e.key];
+      if (!by) return;
+      e.preventDefault();
+      setHeight(pane.offsetHeight + by, true);
+    });
+    try { setHeight(parseInt(localStorage.getItem(HKEY), 10) || null); } catch (err) { /* the usual height */ }
 
     // Past 4px a press is a drag, and the click that ends it does nothing.
     pane.addEventListener("pointerdown", function (e) {
@@ -624,8 +678,13 @@
     if (params.get("view") === "list") setView("list", false);
     if (params.get("node")) open(params.get("node"), false);
     apply();
-    // A pane that changes size keeps the tree inside it too.
-    if (window.ResizeObserver) new ResizeObserver(function () { if (root) apply(); }).observe(pane);
+    // A pane that changes size with the window keeps the tree inside it, and
+    // all of it at 100%.
+    if (window.ResizeObserver) new ResizeObserver(function () {
+      if (root && zoomed()) apply();
+      else if (root && !needFit) fit();
+      if (pane.offsetHeight) grip.setAttribute("aria-valuenow", pane.offsetHeight);
+    }).observe(pane);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

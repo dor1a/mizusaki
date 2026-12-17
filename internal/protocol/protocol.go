@@ -177,6 +177,9 @@ type Report struct {
 
 // Source is the branch in Git the host follows, as the agent last fetched it.
 type Source struct {
+	// Repo is the repository's name alone: its URL can hold a password. An
+	// agent before 0.1.1 leaves it out.
+	Repo   string `json:"repo,omitempty"`
 	Branch string `json:"branch"`
 	// Commit is "" before the first fetch that worked.
 	Commit  string      `json:"commit,omitempty"`
@@ -252,6 +255,9 @@ type Mount struct {
 	Changed int `json:"changed"`
 	// Dir is set for a bind of a directory.
 	Dir bool `json:"dir,omitempty"`
+	// Ignored is set when a change in it does not count for the service
+	// (mizusaki.files: ignore). An agent before 0.1.1 leaves it out.
+	Ignored bool `json:"ignored,omitempty"`
 }
 
 // Mounts are the mounts of each service of a stack, by the name of the
@@ -301,7 +307,7 @@ type Messages struct {
 }
 
 // Settings are how an agent is set up, and the settings in Git it follows
-// (R43). They hold no token, no secret and no webhook address.
+// (R43). They hold no token and no secret.
 type Settings struct {
 	Agent   string `json:"agent"`
 	Compose string `json:"compose,omitempty"`
@@ -313,8 +319,11 @@ type Settings struct {
 	// as it is.
 	Branch string `json:"branch,omitempty"`
 	// Poll is how often the agent fetches and looks at its stacks.
-	Poll    string       `json:"poll,omitempty"`
-	Discord bool         `json:"discord"`
+	Poll    string `json:"poll,omitempty"`
+	Discord bool   `json:"discord"`
+	// Webhook is the Discord webhook's address without its token. An agent
+	// before 0.1.1 leaves it out.
+	Webhook string       `json:"webhook,omitempty"`
 	WebURL  string       `json:"web_url,omitempty"`
 	File    SettingsFile `json:"file"`
 }

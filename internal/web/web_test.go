@@ -108,7 +108,8 @@ func pages(t *testing.T, a *auth.Auth) http.Handler {
 		case "GET /api/v1/stacks/50-apps/mounts":
 			json.NewEncoder(w).Encode(protocol.Mounts{
 				"a": {{Type: "bind", Source: "./conf", Target: "/etc/a", Tracked: 3, Changed: 1, Dir: true}, {Type: "volume", Source: "data", Target: "/d", Tracked: -1, Changed: -1}},
-				"b": {{Type: "bind", Source: "./b.yml", Target: "/b.yml", ReadOnly: true, Tracked: 1, Changed: 0}, {Type: "bind", Source: "/srv/b", Target: "/srv", Tracked: 0, Changed: 0}},
+				"b": {{Type: "bind", Source: "./b.yml", Target: "/b.yml", ReadOnly: true, Tracked: 1, Changed: 0}, {Type: "bind", Source: "/srv/b", Target: "/srv", Tracked: 0, Changed: 0},
+					{Type: "bind", Source: "/repo", Target: "/repo", Tracked: 9, Changed: 2, Dir: true, Ignored: true}},
 			})
 		case "GET /api/v1/stacks/50-apps/diff":
 			json.NewEncoder(w).Encode(fakeDiff)
@@ -243,9 +244,9 @@ func TestPages(t *testing.T) {
 		{"/list?sync=OutOfSync", 200, []string{"2 of 4 apps", `<div class="big">4</div>`, "5 services on 1 host, 2 shown", `href="/" data-f="sync" data-v="OutOfSync" class="on" aria-current="true"`,
 			`data-v="Synced" class=""><span class="sw k-good"></span>Synced <b>1</b>`, `data-v="Degraded" class=""><span class="sw k-bad"></span>Degraded <b>1</b>`,
 			`data-v="Healthy" class=" zero"><span class="sw k-good"></span>Healthy <b>0</b>`, `Needs a look <span class="badge bad">3</span>`},
-			[]string{`href="/apps/up/10-edge"`, `href="/apps/up/70-odd"`}},
-		{"/list?q=PROXY", 200, []string{`href="/apps/up/10-edge"`, "1 of 4 apps"}, []string{`href="/apps/up/50-apps"`}},
-		{"/list?look=1", 200, []string{"3 of 4 apps", `class="btn small on" href="/" data-f="look"`}, []string{`href="/apps/up/10-edge"`}},
+			[]string{`<a href="/apps/up/10-edge">`, `<a href="/apps/up/70-odd">`}},
+		{"/list?q=PROXY", 200, []string{`<a href="/apps/up/10-edge">`, "1 of 4 apps"}, []string{`<a href="/apps/up/50-apps">`}},
+		{"/list?look=1", 200, []string{"3 of 4 apps", `class="btn small on" href="/" data-f="look"`}, []string{`<a href="/apps/up/10-edge">`}},
 		{"/list?host=up&sync=Synced&health=Degraded&view=tiles", 200, []string{"No application matches these filters", `<a href="/?view=tiles" data-clear>`,
 			`href="/?host=up" aria-current="true"`}, []string{"<h2>down</h2>", "<h2>up</h2>"}},
 		{"/list?host=down", 200, []string{"<h2>down</h2>", "1 host not answering", `<div class="big">0</div>`}, []string{"<h2>up</h2>", "No application matches"}},
@@ -263,7 +264,7 @@ func TestPages(t *testing.T) {
 			`data-key="ctr/a/aaaaaaaaaaaa" data-parent="svc/a" data-name="a-1"`, `data-name="cccccccccccc"`, ">2 restarts<", ">4d<",
 			`data-key="file/a//etc/a" data-parent="svc/a" data-name="conf"`, ">3 files<", ">1 changed<", `data-key="file/b//b.yml" data-parent="svc/b" data-name="b.yml"`,
 			`data-key="orphan/0123456789ab" data-parent="app" data-name="former-1"`, ">not in Git<", `id="svc-list" class="list-only" hx-swap-oob="true"`},
-			[]string{"<b>x", "<i>y", `data-key="file/a//d"`, `data-key="file/b//srv"`}},
+			[]string{"<b>x", "<i>y", `data-key="file/a//d"`, `data-key="file/b//srv"`, `data-key="file/b//repo"`}},
 		{"/apps/up/50-apps/node?key=app", 200, []string{"Application", "<h2>50-apps</h2>", "itself after each fetch, with prune", "the last sync failed"}, nil},
 		{"/apps/up/50-apps/node?key=svc/web", 200, []string{"<h2>web</h2>", `data-tab="Events"`, `data-pane="Events" hidden`, "app:${TAG}", "health_status: unhealthy",
 			"<code>0123456789ab</code>", "docker logs 0123456789ab"}, nil},
@@ -367,7 +368,7 @@ func TestSettingsSignIn(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.settings(w, httptest.NewRequest("GET", "/settings", nil))
 	body := w.Body.String()
-	for _, want := range []string{"<code>https://id.example.com/app</code>", "group <code>admins</code>", "<code>https://m.example.com</code>", "up <code>http://192.0.2.1:7788</code>"} {
+	for _, want := range []string{`Issuer</th><td><code>https://id.example.com/app</code>`, `Allowed group</th><td><code>admins</code>`, "<code>https://m.example.com</code>", "up <code>http://192.0.2.1:7788</code>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q", want)
 		}

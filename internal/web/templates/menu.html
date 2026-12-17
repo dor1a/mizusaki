@@ -3,7 +3,7 @@
 <h1 class="title">{{t "Notifications"}}</h1>
 <p class="muted small">{{t "What each host told Discord, the newest first, and what became of each message. A host without a webhook keeps its messages here only."}}</p>
 {{range .Shown}}
-<section class="group" id="{{.}}" hx-get="/notifications/{{seg .}}" hx-trigger="load, every 10s" hx-sync="this:drop">
+<section class="group" id="host-{{.}}" hx-get="/notifications/{{seg .}}" hx-trigger="load, every 10s" hx-sync="this:drop">
   <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">{{t "Asking…"}}</span></div>
 </section>
 {{end}}
@@ -29,14 +29,16 @@
 {{define "settings" -}}
 {{template "top" .}}
 <h1 class="title">{{t "Settings"}}</h1>
-<p class="muted small">{{t "Read only. The settings of the applications change with a commit to"}} <code>.cd/mizusaki.json</code> {{t "in Git, and the rest in the env of each process. No token, secret or webhook address shows here."}}</p>
+<p class="muted small">{{t "Read only. The settings of the applications change with a commit to"}} <code>.cd/mizusaki.json</code> {{t "in Git, and the rest in the env of each process. No token or secret shows here."}}</p>
 {{with .Server}}
 <section class="group">
   <div class="group-head"><h2>{{t "Server"}}</h2></div>
   <div class="table-scroll"><table class="list facts">
     <tbody>
     <tr><th scope="row">{{t "Version"}}</th><td>{{$.Version}}</td></tr>
-    <tr><th scope="row">{{t "Sign-in"}}</th><td>{{if .Issuer}}{{t "OpenID Connect,"}} <code>{{.Issuer}}</code>{{with .Group}}{{t ", group"}} <code>{{.}}</code>{{end}}{{else}}{{t "none: anyone who reaches the server can use it"}}{{end}}</td></tr>
+    <tr><th scope="row">{{t "Sign-in"}}</th><td>{{if .Issuer}}{{t "OpenID Connect"}}{{else}}{{t "none: anyone who reaches the server can use it"}}{{end}}</td></tr>
+    {{with .Issuer}}<tr><th scope="row">{{t "Issuer"}}</th><td><code>{{.}}</code></td></tr>{{end}}
+    {{with .Group}}<tr><th scope="row">{{t "Allowed group"}}</th><td><code>{{.}}</code></td></tr>{{end}}
     {{with .PublicURL}}<tr><th scope="row">{{t "Address"}}</th><td><code>{{.}}</code></td></tr>{{end}}
     <tr><th scope="row">{{t "Agents"}}</th><td>{{range .Agents}}<div>{{.Name}} <code>{{.URL}}</code></div>{{end}}</td></tr>
     </tbody>
@@ -44,7 +46,7 @@
 </section>
 {{end}}
 {{range .Shown}}
-<section class="group" id="{{.}}" hx-get="/settings/{{seg .}}" hx-trigger="load" hx-sync="this:drop">
+<section class="group" id="host-{{.}}" hx-get="/settings/{{seg .}}" hx-trigger="load" hx-sync="this:drop">
   <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">{{t "Asking…"}}</span></div>
 </section>
 {{end}}
@@ -65,7 +67,7 @@
   <tr><th scope="row">{{t "Data"}}</th><td><code>{{.Data}}</code></td></tr>
   <tr><th scope="row">{{t "Git"}}</th><td>{{with .Branch}}{{t "follows"}} <code>{{.}}</code>{{else}}{{t "not followed: the checkout as it is"}}{{end}}</td></tr>
   {{with .Poll}}<tr><th scope="row">{{t "Looks"}}</th><td>{{tf "every %s" .}}</td></tr>{{end}}
-  <tr><th scope="row">{{t "Discord"}}</th><td>{{if .Discord}}{{t "on"}}{{else}}{{t "off: the messages show under Notifications only"}}{{end}}</td></tr>
+  <tr><th scope="row">{{t "Discord"}}</th><td>{{if .Webhook}}<code>{{.Webhook}}</code> <span class="muted small">{{t "token hidden"}}</span>{{else if .Discord}}{{t "on"}}{{else}}{{t "off: the messages show under Notifications only"}}{{end}}</td></tr>
   <tr><th scope="row">{{t "Links in messages"}}</th><td>{{with .WebURL}}<code>{{.}}</code>{{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>
   </tbody>
 </table></div>
