@@ -44,8 +44,7 @@ func (s *API) auto(ctx context.Context) {
 
 // next is the first stack to sync on its own, or why none is.
 func (s *API) next(tried map[string]bool) (string, string) {
-	s.changes.Add(1)
-	r, err := s.report()
+	r, err := s.reportNow()
 	if err != nil {
 		return "", "no automatic sync while the state cannot be read: " + err.Error()
 	}

@@ -65,8 +65,8 @@ type API struct {
 	caughtUp string
 	// catchUpLimit is how long a report waits for a fetch.
 	catchUpLimit time.Duration
-	// changes counts what makes the last report no longer do: a sync started
-	// or ended, or one who decides by it needs a new one.
+	// changes counts what makes the last report no longer do: a sync that
+	// starts or ends, and a pause.
 	changes atomic.Uint64
 
 	fetching sync.Mutex
@@ -196,17 +196,24 @@ var errChanging = errors.New("the state of this host kept changing while it was 
 // report returns the state of the stacks, worked out now or a moment ago. No
 // sync started or ended while it was.
 func (s *API) report() (protocol.Report, error) {
-	g, err := s.read(context.Background())
+	g, err := s.read(context.Background(), time.Time{})
 	return g.report, err
 }
 
-// reading is a report or why there is none, when it was worked out, and the
-// changes there had been when that began.
+// reportNow is report for one who decides by it: a file can have changed a
+// moment ago, so it is worked out from now on.
+func (s *API) reportNow() (protocol.Report, error) {
+	g, err := s.read(context.Background(), time.Now())
+	return g.report, err
+}
+
+// reading is a report or why there is none, when working it out began and
+// ended, and the changes there had been when it began.
 type reading struct {
-	report  protocol.Report
-	err     error
-	at      time.Time
-	changes uint64
+	report    protocol.Report
+	err       error
+	began, at time.Time
+	changes   uint64
 }
 
 // holds tells whether g is younger than limit and from after the last change.
@@ -221,25 +228,29 @@ type flight struct {
 }
 
 // read is the last report if it is fresh, and else the one being worked out,
-// which goes on when ctx ends.
-func (s *API) read(ctx context.Context) (reading, error) {
-	s.mu.Lock()
-	if s.last.holds(s.changes.Load(), fresh) {
-		defer s.mu.Unlock()
-		return s.last, s.last.err
-	}
-	f := s.flight
-	if f == nil {
-		f = &flight{done: make(chan struct{})}
-		s.flight = f
-		go s.fly(f)
-	}
-	s.mu.Unlock()
-	select {
-	case <-f.done:
-		return f.got, f.got.err
-	case <-ctx.Done():
-		return reading{}, ctx.Err()
+// which goes on when ctx ends. One that began before since does not do.
+func (s *API) read(ctx context.Context, since time.Time) (reading, error) {
+	for {
+		s.mu.Lock()
+		if g := s.last; g.holds(s.changes.Load(), fresh) && !g.began.Before(since) {
+			s.mu.Unlock()
+			return g, g.err
+		}
+		f := s.flight
+		if f == nil {
+			f = &flight{done: make(chan struct{})}
+			s.flight = f
+			go s.fly(f)
+		}
+		s.mu.Unlock()
+		select {
+		case <-f.done:
+			if !f.got.began.Before(since) {
+				return f.got, f.got.err
+			}
+		case <-ctx.Done():
+			return reading{}, ctx.Err()
+		}
 	}
 }
 
@@ -248,7 +259,7 @@ func (s *API) read(ctx context.Context) (reading, error) {
 func (s *API) fly(f *flight) {
 	defer close(f.done)
 	for try := 1; ; try++ {
-		changes := s.changes.Load()
+		began, changes := time.Now(), s.changes.Load()
 		report, err := s.work()
 		s.mu.Lock()
 		// Who notes a change and then asks either is seen here or finds no
@@ -264,7 +275,7 @@ func (s *API) fly(f *flight) {
 		if err != nil {
 			s.log.Error("status failed", "err", err)
 		}
-		f.got = reading{report, err, time.Now(), changes}
+		f.got = reading{report, err, began, time.Now(), changes}
 		s.last, s.flight = f.got, nil
 		s.mu.Unlock()
 		return
@@ -305,7 +316,7 @@ func (s *API) current(ctx context.Context, last bool) (protocol.Report, error) {
 		s.mu.Unlock()
 		if !last || g.err != nil || !g.holds(s.changes.Load(), keep) {
 			var err error
-			if g, err = s.read(ctx); err != nil {
+			if g, err = s.read(ctx, time.Time{}); err != nil {
 				return protocol.Report{}, err
 			}
 		}
@@ -457,8 +468,7 @@ func (s *API) startWith(stack string, req protocol.SyncRequest, auto bool) (hist
 	s.pausing.Lock()
 	defer s.pausing.Unlock()
 	// A report of now, not of a moment ago: the checkout may have changed.
-	s.changes.Add(1)
-	r, err := s.report()
+	r, err := s.reportNow()
 	if err != nil {
 		return history.Run{}, nil, &refusal{http.StatusServiceUnavailable, err.Error(), false}
 	}

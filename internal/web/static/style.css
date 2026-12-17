@@ -198,7 +198,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 /* In line with the cells of the tables around it. */
 .group > .section-title { margin: 22px 12px 8px; }
 /* On the band the light colors alone are too faint, so they lean to the ink. */
-.chip { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.chip { display: inline-flex; align-items: center; gap: 0.35em; padding: 1px 9px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .chip.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); border-color: transparent; color: color-mix(in srgb, var(--warn) 60%, var(--text)); }
 .chip.bad { background: var(--error-weak); border-color: transparent; color: color-mix(in srgb, var(--error) 75%, var(--text)); }
 .chip.busy { background: var(--accent-weak); border-color: transparent; color: var(--accent); }
@@ -255,8 +255,12 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
   .side-hosts h3 { display: none; }
   .side-hosts a { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; min-width: 0; max-width: 100%; }
   .side-foot { margin-top: 0; margin-left: auto; flex-direction: row; align-items: center; }
-  main.content { padding: 16px 16px 72px; }
-  .lang-menu { top: 14px; right: 16px; }
+  /* The language menu is in the first line of the sidebar, now on top. */
+  .layout { position: relative; }
+  .sidebar { padding-right: 56px; }
+  main.content { position: static; padding: 16px 16px 72px; }
+  .lang-menu { top: 10px; right: 12px; }
+  main.content > .title, main.content > .crumb, .page-head { padding-right: 0; }
   /* A table wider than a phone scrolls inside its box, not the page. */
   .table-scroll { overflow-x: auto; }
 }

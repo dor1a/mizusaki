@@ -549,7 +549,13 @@
     if (statusBox) statusBox.addEventListener("click", function (e) {
       var b = e.target.closest("[data-node]");
       if (b) { e.preventDefault(); open(b.dataset.node); }
+      // The box asks, not the button: the next answer takes the button away,
+      // and with it what it still waits to ask.
+      if (e.target.closest("[data-refresh]")) htmx.trigger(statusBox, "refresh");
     });
+    // An answer on its way is from before the sync, so it is not shown. This
+    // runs before the box asks again for the same event.
+    document.addEventListener("synced", function () { if (statusBox) htmx.trigger(statusBox, "htmx:abort"); }, true);
     // A sync that started opens Sync status.
     document.body.addEventListener("mizusaki-open", function (e) {
       if (e.detail && e.detail.value) open(e.detail.value);

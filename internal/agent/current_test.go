@@ -140,6 +140,43 @@ func TestReportOverChangesWithoutEnd(t *testing.T) {
 	}
 }
 
+// Who decides by a report gets one that began after they asked, and leaves the
+// last one to the pages that open meanwhile.
+func TestReportNow(t *testing.T) {
+	f := newFollower(t)
+	f.report()
+	begun, gate := make(chan struct{}, 100), make(chan struct{})
+	f.wrap(func(run command) command {
+		return func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, string, error) {
+			if slices.Contains(args, "version") {
+				begun <- struct{}{}
+				<-gate
+			}
+			return run(ctx, dir, env, name, args...)
+		}
+	})
+	f.api.age(fresh)
+	first := make(chan error)
+	go func() { _, err := f.api.report(); first <- err }()
+	<-begun
+	asked := time.Now()
+	second := make(chan protocol.Report)
+	go func() { r, _ := f.api.reportNow(); second <- r }()
+	if r, waited := ask(f, true, func() {}); waited || len(r.Stacks) != len(stacks) {
+		t.Errorf("a page that opens waited %v, %d stacks", waited, len(r.Stacks))
+	}
+	close(gate)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+	if r := <-second; r.Time.Before(asked) || len(r.Stacks) != len(stacks) {
+		t.Errorf("a report from %v for who asked at %v", r.Time, asked)
+	}
+	if n := len(begun); n != 1 {
+		t.Errorf("%d more reports were worked out, want 1", n)
+	}
+}
+
 // Who gives up does not wait for the report, which goes on for the others.
 func TestGivingUpOnAReport(t *testing.T) {
 	f := newFollower(t)

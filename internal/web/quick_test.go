@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
 	"github.com/dor1a/mizusaki/internal/server"
 )
@@ -106,6 +107,32 @@ func TestQuickLook(t *testing.T) {
 	}
 	if body := get("/apps/quick/50-apps/status").Body.String(); strings.Contains(body, `hx-trigger="load"`) {
 		t.Error("the status asks on at once")
+	}
+}
+
+// What a button of the status asks for would be lost with the button when the
+// next status takes its place, or wait for it, so the box asks for a refresh
+// and the pause has its own turn.
+func TestStatusButtonsAreNotLost(t *testing.T) {
+	s, err := New(Config{Log: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	st := report().Stacks[0]
+	st.Auto, st.Manual = true, false
+	for _, paused := range []*history.Pause{nil, {User: "Ann"}} {
+		st.Paused = paused
+		if err := s.tpls[english].ExecuteTemplate(&b, "app-status", appView{Host: "up", Stack: st, Report: report()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := b.String()
+	if n := strings.Count(body, `/pause" hx-vals=`); n != 2 || strings.Count(body, `hx-sync="this:drop" hx-target="#pause-msg"`) != n {
+		t.Errorf("the pause buttons wait for the status:\n%s", body)
+	}
+	if strings.Count(body, "data-refresh") != 2 || strings.Contains(body, "hx-get") {
+		t.Errorf("a button asks for the status itself:\n%s", body)
 	}
 }
 

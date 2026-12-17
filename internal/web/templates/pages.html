@@ -141,7 +141,7 @@
   </div>
   {{end}}
 </div>
-<span id="git-tip" hx-swap-oob="true">{{with .Tip}}<span class="chip" title="{{with .Commit}}{{.Author}}: {{first .Subject}}{{else}}{{.ID}}{{end}}">{{tf "Git %s" .Branch}} <code>{{short .ID}}</code>{{with .Commit}}&nbsp;{{ago .Time}}{{end}}</span>{{end}}</span>
+<span id="git-tip" hx-swap-oob="true">{{with .Tip}}<span class="chip" title="{{with .Commit}}{{.Author}}: {{first .Subject}}{{else}}{{.ID}}{{end}}">{{tf "Git %s" .Branch}} <code>{{short .ID}}</code>{{with .Commit}} {{ago .Time}}{{end}}</span>{{end}}</span>
 <nav class="side-hosts" id="side-hosts" aria-label="{{t "Hosts"}}" hx-swap-oob="true">
   <h3>{{t "Hosts"}}</h3>
   {{range .Side}}<a href="/?host={{.Name}}"{{if eq .Name $.Query.Host}} aria-current="true"{{end}}><span class="hn">{{.Name}}</span>{{if .Err}}<span class="count" title="{{t "The agent does not answer"}}">!</span>{{else if .Look}}<span class="count" title="{{tf "%s need a look" (many .Look "application")}}">{{.Look}}</span>{{end}}</a>
@@ -204,7 +204,7 @@
 <p class="crumb"><a href="/">{{t "Applications"}}</a> / <a href="/?host={{.Host}}">{{.Host}}</a></p>
 <h1 class="title">{{.App}}</h1>
 <div id="pause-msg" aria-live="polite"></div>
-<div id="app-status" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="every 10s, synced from:body" hx-sync="this:queue last"><p class="muted" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status?quick" hx-trigger="load" hx-target="#app-status">{{tf "Asking %s…" .Host}}</p></div>
+<div id="app-status" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="every 10s, refresh, synced from:body" hx-sync="this:queue last"><p class="muted" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status?quick" hx-trigger="load" hx-target="#app-status">{{tf "Asking %s…" .Host}}</p></div>
 <div id="sync-msg" aria-live="polite"></div>
 <section class="resources" id="resources" data-view="tree" data-base="/apps/{{seg .Host}}/{{seg .App}}">
   <div class="tree-tools">
@@ -274,7 +274,7 @@
 {{if .Err}}<p class="msg bad">{{t .Err}}</p>
 {{if .Gone}}<div id="tree-src" hidden hx-swap-oob="true"></div>
 <div id="svc-list" class="list-only" hx-swap-oob="true"></div>
-<div id="app-pending" hx-swap-oob="true"></div>{{end}}
+<div id="app-pending" hx-swap-oob="true"></div>{{else}}<p class="muted small">{{t "What still shows below is from before."}}</p>{{end}}
 {{else}}
 <div class="status-panel">
   <div>
@@ -310,10 +310,10 @@
   {{if or .Stack.Last .Syncing}}<button type="button" class="btn" data-node="op"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14M5 12h9M5 17.5h11"/></svg>{{t "Sync status"}}</button>{{end}}
   <button type="button" class="btn" data-node="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9M12 8v4.2l2.8 1.8"/></svg>{{t "History and rollback"}}</button>
   {{if and .Stack.Auto (not .Stack.Manual)}}
-  {{if .Stack.Paused}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-target="#pause-msg" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>{{t "Start automatic sync"}}</button>
-  {{else}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="{{tf "Pause the automatic sync of %s on %s? It stays paused until someone starts it again, and Sync still works." .Stack.Name .Host}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>{{t "Pause automatic sync"}}</button>
+  {{if .Stack.Paused}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "0"}' hx-sync="this:drop" hx-target="#pause-msg" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10-6.5z"/></svg>{{t "Start automatic sync"}}</button>
+  {{else}}<button type="button" class="btn" hx-post="/apps/{{seg .Host}}/{{seg .Stack.Name}}/pause" hx-vals='{"paused": "1"}' hx-sync="this:drop" hx-target="#pause-msg" hx-disabled-elt="this" hx-confirm="{{tf "Pause the automatic sync of %s on %s? It stays paused until someone starts it again, and Sync still works." .Stack.Name .Host}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>{{t "Pause automatic sync"}}</button>
   {{end}}{{end}}
-  <button type="button" class="btn" hx-get="/apps/{{seg .Host}}/{{seg .Stack.Name}}/status" hx-target="#app-status" hx-disabled-elt="this"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></svg>{{t "Refresh"}}</button>
+  <button type="button" class="btn" data-refresh><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4.5h-4.5"/></svg>{{t "Refresh"}}</button>
   {{template "where" .Report}}
 </div>
 {{with .Report.Settings}}<p class="msg bad">{{tf "No application here can be synced until the settings in Git are fixed: %s" .}}</p>{{end}}

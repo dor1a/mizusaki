@@ -343,8 +343,7 @@ func (s *API) watch() {
 	}
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
-	s.changes.Add(1)
-	r, err := s.report()
+	r, err := s.reportNow()
 	if errors.Is(err, errChanging) {
 		// A sync changed what runs while it was read.
 		return
