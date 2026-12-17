@@ -85,7 +85,7 @@ func TestE2ESync(t *testing.T) {
 	}
 	report := func() protocol.Report {
 		t.Helper()
-		api.stale.Store(true)
+		api.changes.Add(1)
 		var r protocol.Report
 		if code := call("GET", protocol.PathStatus, nil, &r); code != 200 {
 			t.Fatalf("status: %d", code)

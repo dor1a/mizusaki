@@ -177,7 +177,7 @@ func (f *follower) serviceNames(stack string) []string {
 // stack that Git has changes for.
 func (f *follower) report() (protocol.Report, string) {
 	f.t.Helper()
-	f.api.at = time.Time{}
+	f.api.age(keep)
 	r, err := f.api.report()
 	if err != nil {
 		f.t.Fatal(err)

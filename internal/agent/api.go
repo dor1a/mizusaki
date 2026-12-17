@@ -33,6 +33,8 @@ const (
 	// fresh is how long a report is given out again. Every page that is open
 	// asks, and each report runs Compose for every stack.
 	fresh = 5 * time.Second
+	// keep is how old a report may be for a page to start with it.
+	keep = 10 * time.Minute
 	// These end work that hangs: a report, a fetch, and a fetch a report
 	// waits for.
 	statusLimit  = 30 * time.Second
@@ -53,18 +55,19 @@ type API struct {
 	poll  time.Duration
 	log   *slog.Logger
 
-	// reading is held while a report is worked out, so requests that come in
-	// meanwhile share it.
-	reading sync.Mutex
-	last    protocol.Report
-	lastErr error
-	at      time.Time
-	// caughtUp is the last commit catchUp fetched for.
+	// mu is held for a moment only, while last, flight, or running with
+	// changes is read or set. last is the last report, and flight the one
+	// being worked out, which every request that comes in meanwhile shares.
+	mu     sync.Mutex
+	last   reading
+	flight *flight
+	// caughtUp is the last commit catchUp fetched for. Only a flight uses it.
 	caughtUp string
 	// catchUpLimit is how long a report waits for a fetch.
 	catchUpLimit time.Duration
-	// stale makes the next report a new one: a sync started or ended.
-	stale atomic.Bool
+	// changes counts what makes the last report no longer do: a sync started
+	// or ended, or one who decides by it needs a new one.
+	changes atomic.Uint64
 
 	fetching sync.Mutex
 	failing  bool
@@ -187,36 +190,143 @@ func (s *API) fetchNow(ctx context.Context) error {
 	return s.fetchLocked(ctx)
 }
 
-// report returns the state of the stacks, worked out now or a moment ago.
+// errChanging means no report could be worked out between two changes.
+var errChanging = errors.New("the state of this host kept changing while it was read; try again in a moment")
+
+// report returns the state of the stacks, worked out now or a moment ago. No
+// sync started or ended while it was.
 func (s *API) report() (protocol.Report, error) {
-	s.reading.Lock()
-	defer s.reading.Unlock()
-	if !s.stale.Swap(false) && !s.at.IsZero() && time.Since(s.at) < fresh {
-		return s.last, s.lastErr
+	g, err := s.read(context.Background())
+	return g.report, err
+}
+
+// reading is a report or why there is none, when it was worked out, and the
+// changes there had been when that began.
+type reading struct {
+	report  protocol.Report
+	err     error
+	at      time.Time
+	changes uint64
+}
+
+// holds tells whether g is younger than limit and from after the last change.
+func (g reading) holds(changes uint64, limit time.Duration) bool {
+	return g.changes == changes && !g.at.IsZero() && time.Since(g.at) < limit
+}
+
+// flight is a report being worked out. got is set once done is closed.
+type flight struct {
+	done chan struct{}
+	got  reading
+}
+
+// read is the last report if it is fresh, and else the one being worked out,
+// which goes on when ctx ends.
+func (s *API) read(ctx context.Context) (reading, error) {
+	s.mu.Lock()
+	if s.last.holds(s.changes.Load(), fresh) {
+		defer s.mu.Unlock()
+		return s.last, s.last.err
 	}
+	f := s.flight
+	if f == nil {
+		f = &flight{done: make(chan struct{})}
+		s.flight = f
+		go s.fly(f)
+	}
+	s.mu.Unlock()
+	select {
+	case <-f.done:
+		return f.got, f.got.err
+	case <-ctx.Done():
+		return reading{}, ctx.Err()
+	}
+}
+
+// fly works out a report. A sync that starts or ends meanwhile leaves one
+// that is half from before it, so it is worked out again.
+func (s *API) fly(f *flight) {
+	defer close(f.done)
+	for try := 1; ; try++ {
+		changes := s.changes.Load()
+		report, err := s.work()
+		s.mu.Lock()
+		// Who notes a change and then asks either is seen here or finds no
+		// flight any more.
+		settled := changes == s.changes.Load()
+		if !settled && try < 3 {
+			s.mu.Unlock()
+			continue
+		}
+		if !settled {
+			report, err = protocol.Report{}, errChanging
+		}
+		if err != nil {
+			s.log.Error("status failed", "err", err)
+		}
+		f.got = reading{report, err, time.Now(), changes}
+		s.last, s.flight = f.got, nil
+		s.mu.Unlock()
+		return
+	}
+}
+
+// mark notes the sync that runs, nil for none, and that every report from
+// before no longer does.
+func (s *API) mark(run *history.Run) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.running.Store(run)
+	s.changes.Add(1)
+}
+
+// work works out a report.
+func (s *API) work() (protocol.Report, error) {
 	// Not the context of the request: others wait for the same report.
-	read := func() {
+	status := func() (protocol.Report, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), statusLimit)
 		defer cancel()
-		s.last, s.lastErr = s.agent.Status(ctx)
+		return s.agent.Status(ctx)
 	}
-	read()
-	if s.lastErr == nil && s.catchUp() {
-		read()
+	r, err := status()
+	if err == nil && s.catchUp(r.Checkout.Commit) {
+		r, err = status()
 	}
-	if s.lastErr != nil {
-		s.log.Error("status failed", "err", s.lastErr)
+	return r, err
+}
+
+// current is the report a page gets, with the sync that runs now. With last,
+// it is the last one if that still holds: a page shows it while it waits for
+// a new one, which takes seconds on a host with many stacks.
+func (s *API) current(ctx context.Context, last bool) (protocol.Report, error) {
+	for range 3 {
+		s.mu.Lock()
+		g := s.last
+		s.mu.Unlock()
+		if !last || g.err != nil || !g.holds(s.changes.Load(), keep) {
+			var err error
+			if g, err = s.read(ctx); err != nil {
+				return protocol.Report{}, err
+			}
+		}
+		// When a sync started or ended since, the two do not fit together.
+		s.mu.Lock()
+		fits := g.changes == s.changes.Load()
+		g.report.Syncing = s.running.Load()
+		s.mu.Unlock()
+		if fits {
+			return g.report, nil
+		}
 	}
-	s.at = time.Now()
-	return s.last, s.lastErr
+	return protocol.Report{}, errChanging
 }
 
 // catchUp fetches when the checkout is at a commit the agent's copy does not
 // have: someone pulled one that is newer than the last fetch. It does so once
 // for each commit, since one made on the host may never get to Git. The fetch
 // goes on when the report has waited long enough.
-func (s *API) catchUp() bool {
-	src, commit := s.agent.source, s.last.Checkout.Commit
+func (s *API) catchUp(commit string) bool {
+	src := s.agent.source
 	if src == nil || commit == s.caughtUp {
 		return false
 	}
@@ -283,13 +393,12 @@ func (s *API) guard(next http.Handler) http.Handler {
 	})
 }
 
-func (s *API) status(w http.ResponseWriter, _ *http.Request) {
-	r, err := s.report()
+func (s *API) status(w http.ResponseWriter, req *http.Request) {
+	r, err := s.current(req.Context(), req.URL.Query().Has("last"))
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}
-	r.Syncing = s.running.Load()
 	answer(w, http.StatusOK, r)
 }
 
@@ -348,7 +457,7 @@ func (s *API) startWith(stack string, req protocol.SyncRequest, auto bool) (hist
 	s.pausing.Lock()
 	defer s.pausing.Unlock()
 	// A report of now, not of a moment ago: the checkout may have changed.
-	s.stale.Store(true)
+	s.changes.Add(1)
 	r, err := s.report()
 	if err != nil {
 		return history.Run{}, nil, &refusal{http.StatusServiceUnavailable, err.Error(), false}
@@ -405,8 +514,7 @@ func (s *API) startWith(stack string, req protocol.SyncRequest, auto bool) (hist
 		s.log.Error("history", "err", err)
 		return history.Run{}, nil, &refusal{http.StatusInternalServerError, "the history of syncs cannot be written", false}
 	}
-	s.running.Store(&run)
-	s.stale.Store(true)
+	s.mark(&run)
 	started = true
 	s.log.Info("sync started", "stack", stack, "user", user)
 	return run, lock, nil
@@ -430,11 +538,13 @@ func (s *API) finishWith(run history.Run, req protocol.SyncRequest, lock *os.Fil
 		since = d.Commit
 	}
 	s.agent.deploy(withLock(ctx, lock), &run, req, fetch, func(now history.Run) { s.running.Store(&now) })
+	// Once before the history says so as well: a report read until here must
+	// not take the result from it.
+	s.changes.Add(1)
 	if err := s.agent.history.Put(run); err != nil {
 		s.log.Error("history", "err", err)
 	}
-	s.running.Store(nil)
-	s.stale.Store(true)
+	s.mark(nil)
 	s.log.Info("sync ended", "stack", run.Stack, "user", run.User, "result", run.Result, "err", run.Err, "recreated", run.Recreated)
 	told, cancel := context.WithTimeout(context.Background(), statusLimit)
 	defer cancel()

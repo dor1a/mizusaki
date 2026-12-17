@@ -44,7 +44,7 @@ func (s *API) auto(ctx context.Context) {
 
 // next is the first stack to sync on its own, or why none is.
 func (s *API) next(tried map[string]bool) (string, string) {
-	s.stale.Store(true)
+	s.changes.Add(1)
 	r, err := s.report()
 	if err != nil {
 		return "", "no automatic sync while the state cannot be read: " + err.Error()
@@ -158,7 +158,7 @@ func (s *API) pause(w http.ResponseWriter, req *http.Request) {
 		fail(w, http.StatusInternalServerError, "the pause cannot be written")
 		return
 	}
-	s.stale.Store(true)
+	s.changes.Add(1)
 	s.log.Info("automatic sync", "stack", stack, "paused", body.Paused, "user", body.User)
 	answer(w, http.StatusOK, p)
 }

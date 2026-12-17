@@ -31,7 +31,7 @@ func (s *API) plan(ctx context.Context, stack string, req protocol.SyncRequest) 
 	if a.source != nil {
 		fetchErr = s.fetchNow(ctx)
 	}
-	s.stale.Store(true)
+	s.changes.Add(1)
 	r, err := s.report()
 	if err != nil {
 		return protocol.Plan{}, err

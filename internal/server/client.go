@@ -63,6 +63,13 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 	return r, a.get(ctx, protocol.PathStatus, &r)
 }
 
+// Last asks for the last state the agent worked out, which it has at once. An
+// agent that has none, or does not know the question, works out a new one.
+func (a *Agent) Last(ctx context.Context) (protocol.Report, error) {
+	var r protocol.Report
+	return r, a.get(ctx, protocol.PathStatus+"?last", &r)
+}
+
 // Diff asks for what Git has for a stack and the host does not.
 func (a *Agent) Diff(ctx context.Context, stack string) (protocol.Diff, error) {
 	var d protocol.Diff

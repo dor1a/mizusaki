@@ -266,34 +266,40 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 	if err := a.checkEnv(ctx, commit, r.Checkout.Prefix, ""); err != nil {
 		r.Env = err.Error()
 	}
-	for _, name := range names {
-		p, read := a.compose.Project(ctx, name)
-		err := read
-		var st status.Stack
-		if err == nil {
-			st, err = a.stack(ctx, name, r.Compose, p, containers)
-		}
-		if err != nil {
-			st = status.Stack{Name: name, Sync: status.Unknown, Err: err.Error()}
-		}
-		if r.Source != nil && r.Source.Behind > 0 {
-			named, counted := unread(r.Checkout.Prefix, name)
-			if read == nil {
-				named, counted = a.paths(ctx, r.Checkout.Prefix, r.Checkout.Commit, name, p)
+	// Most of the time goes to Compose and Git, which run once or more for each
+	// stack, so a few stacks are read side by side.
+	type answer struct {
+		stack           status.Stack
+		pending, change error
+	}
+	answers := make([]answer, len(names))
+	slots := make(chan struct{}, atOnce)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() {
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				return
 			}
-			pending, err := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, named, counted)
-			if err != nil {
-				r.Source.Err = err.Error()
+			if ctx.Err() == nil {
+				s := &answers[i]
+				s.stack, s.pending, s.change = a.read(ctx, r, name, containers)
 			}
-			st.Behind(pending)
-			if read == nil && st.Pending != nil {
-				a.gitChanges(ctx, &r, &st, &p)
-			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return protocol.Report{}, ctx.Err()
+	}
+	for _, s := range answers {
+		r.Stacks = append(r.Stacks, s.stack)
+		if s.pending != nil {
+			r.Source.Err = s.pending.Error()
+		} else if s.change != nil && r.Source.Err == "" {
+			r.Source.Err = s.change.Error()
 		}
-		if ctx.Err() != nil {
-			return protocol.Report{}, ctx.Err()
-		}
-		r.Stacks = append(r.Stacks, st)
 	}
 	if r.Source != nil && r.Source.Behind > 0 {
 		added, err := a.added(ctx, r, names)
@@ -321,6 +327,36 @@ func (a *Agent) Status(ctx context.Context) (protocol.Report, error) {
 	}
 	r.Commits = a.commits(ctx, r)
 	return r, ctx.Err()
+}
+
+// atOnce is how many stacks are read side by side.
+const atOnce = 4
+
+// read works out the state of one stack for the report r, which it only reads:
+// others are at it too. The errors are what kept it from telling which commits
+// wait in Git, and what those change.
+func (a *Agent) read(ctx context.Context, r protocol.Report, name string, containers []docker.Container) (st status.Stack, pending, change error) {
+	p, unreadable := a.compose.Project(ctx, name)
+	err := unreadable
+	if err == nil {
+		st, err = a.stack(ctx, name, r.Compose, p, containers)
+	}
+	if err != nil {
+		st = status.Stack{Name: name, Sync: status.Unknown, Err: err.Error()}
+	}
+	if r.Source == nil || r.Source.Behind <= 0 {
+		return st, nil, nil
+	}
+	named, counted := unread(r.Checkout.Prefix, name)
+	if unreadable == nil {
+		named, counted = a.paths(ctx, r.Checkout.Prefix, r.Checkout.Commit, name, p)
+	}
+	waiting, pending := a.source.Pending(ctx, r.Source.Base, r.Source.Commit, named, counted)
+	st.Behind(waiting)
+	if unreadable == nil && st.Pending != nil {
+		change = a.gitChanges(ctx, r, &st, &p)
+	}
+	return st, pending, change
 }
 
 // commits describes the commits a report names. The copy of Git has the
@@ -355,17 +391,15 @@ func (a *Agent) commits(ctx context.Context, r protocol.Report) map[string]git.C
 // one works out the state of one stack in the checkout as it is, for a sync.
 // gitChanges notes on each service of st why Git would change it. Its
 // error is the report's, as one of Pending is: the status still holds.
-func (a *Agent) gitChanges(ctx context.Context, r *protocol.Report, st *status.Stack, p *compose.Project) {
-	ch, err := a.changes(ctx, *r, *st, p)
+func (a *Agent) gitChanges(ctx context.Context, r protocol.Report, st *status.Stack, p *compose.Project) error {
+	ch, err := a.changes(ctx, r, *st, p)
 	if err != nil {
-		if r.Source.Err == "" {
-			r.Source.Err = err.Error()
-		}
-		return
+		return err
 	}
 	for i := range st.Services {
 		st.Services[i].Git = ch.why[st.Services[i].Name]
 	}
+	return nil
 }
 
 func (a *Agent) one(ctx context.Context, name string) (status.Stack, compose.Project, error) {

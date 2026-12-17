@@ -53,7 +53,7 @@ func TestE2EGit(t *testing.T) {
 	var said strings.Builder
 	get := func(path string, out any) {
 		t.Helper()
-		api.at = time.Time{} // no report from before
+		api.age(keep) // no report from before
 		req, _ := http.NewRequest("GET", srv.URL+path, nil)
 		req.Header.Set("Authorization", "Bearer "+testToken)
 		req.Header.Set(protocol.VersionHeader, protocol.Version)

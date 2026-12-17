@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -342,8 +343,12 @@ func (s *API) watch() {
 	}
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
-	s.stale.Store(true)
+	s.changes.Add(1)
 	r, err := s.report()
+	if errors.Is(err, errChanging) {
+		// A sync changed what runs while it was read.
+		return
+	}
 	s.watchHost(err)
 	if err != nil {
 		return
