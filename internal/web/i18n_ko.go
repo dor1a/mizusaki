@@ -151,6 +151,7 @@ var ko = map[string]string{
 	"Its values go into the containers":      "값이 컨테이너 안으로 들어가요",
 	"Last sync":                              "마지막 동기화",
 	"Links in messages":                      "메시지 속 링크",
+	"Language":                               "언어",
 	"List":                                   "목록",
 	"Live":                                   "Live",
 	"Loading":                                "불러오는 중",

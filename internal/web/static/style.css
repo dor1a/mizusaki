@@ -112,11 +112,6 @@ body {
 .side-foot .version a:hover { color: var(--text); }
 .side-foot .version svg { width: 14px; height: 14px; fill: currentColor; }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; padding: 0 8px; }
-.lang-menu { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--muted); }
-.lang-menu svg { width: 16px; height: 16px; flex: none; margin-right: 4px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.lang-menu button { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.lang-menu button:hover { color: var(--text); background: var(--panel-2); }
-.lang-menu button[aria-current="true"] { color: var(--accent); background: var(--accent-weak); border-color: transparent; cursor: default; }
 .account { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--muted); font-size: 14px; }
 .who .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -128,6 +123,20 @@ main.solo { width: min(1120px, 100% - 32px); margin-inline: auto; padding: 20px 
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 999px; background: none; color: var(--muted); }
 .icon-btn:hover { background: var(--panel-2); color: var(--text); }
 .icon-btn svg, .mode-fab svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The language menu sits at the top right of the page, beside its buttons. */
+main.content, main.solo { position: relative; }
+.lang-menu { position: absolute; top: 20px; right: 28px; z-index: 35; }
+main.solo .lang-menu { right: 0; }
+.lang-menu summary { list-style: none; cursor: pointer; }
+.lang-menu summary::-webkit-details-marker { display: none; }
+.lang-menu[open] summary { background: var(--panel-2); color: var(--text); }
+.lang-menu form { position: absolute; top: 40px; right: 0; min-width: 150px; margin: 0; padding: 6px; display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); }
+.lang-menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; text-align: left; cursor: pointer; }
+.lang-menu button:hover { background: var(--panel-2); }
+.lang-menu button[aria-current="true"] { color: var(--accent); background: var(--accent-weak); cursor: default; }
+.lang-menu button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+main.content > .title, main.content > .crumb, .page-head { padding-right: 44px; }
 
 /* The light and dark switch floats at the bottom right. */
 .mode-fab {
@@ -245,6 +254,7 @@ table.commits .c-who, table.commits .c-when { white-space: nowrap; width: 1%; }
   .side-hosts a { padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; min-width: 0; max-width: 100%; }
   .side-foot { margin-top: 0; margin-left: auto; flex-direction: row; align-items: center; }
   main.content { padding: 16px 16px 72px; }
+  .lang-menu { top: 14px; right: 16px; }
   /* A table wider than a phone scrolls inside its box, not the page. */
   .table-scroll { overflow-x: auto; }
 }

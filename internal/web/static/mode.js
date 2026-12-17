@@ -26,13 +26,25 @@
   apply(stored());
 
   // The language menu goes back to the address of now: the page's scripts
-  // change it as panels open, after the server wrote the form.
+  // change it as panels open, after the server wrote the form. A notice has no
+  // such scripts, and its own address may work only once.
   document.addEventListener("submit", function (e) {
     var form = e.target;
-    if (!form.classList || !form.classList.contains("lang-menu")) return;
+    if (!form.closest || !form.closest(".lang-menu") || form.closest("main.solo")) return;
     var back = form.querySelector('input[name="back"]');
     if (back) back.value = location.pathname + location.search;
   }, true);
+
+  // The menu closes as menus do: with a click elsewhere or Escape.
+  function closeMenu(keep) {
+    var menu = document.getElementById("lang-menu");
+    if (!menu || !menu.open || (keep && menu.contains(keep))) return false;
+    menu.open = false;
+    return true;
+  }
+  document.addEventListener("click", function (e) { closeMenu(e.target); });
+  // This runs before the script of the panels, whose Escape waits its turn.
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && closeMenu(null)) e.stopImmediatePropagation(); });
 
   document.addEventListener("DOMContentLoaded", function () {
     var button = document.getElementById("mode-toggle");

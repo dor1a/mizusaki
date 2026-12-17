@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/dor1a/mizusaki/internal/git"
 	"github.com/dor1a/mizusaki/internal/history"
 	"github.com/dor1a/mizusaki/internal/protocol"
+	"github.com/dor1a/mizusaki/internal/server"
 	"github.com/dor1a/mizusaki/internal/status"
 )
 
@@ -203,6 +205,8 @@ type hostPart struct {
 	Name   string
 	Report protocol.Report
 	Err    string
+	// Asking is set while the first look has nothing from it yet.
+	Asking bool
 	// All are its applications, and Apps those the query leaves.
 	All, Apps []listApp
 	// Look is how many of its applications need a look, whatever the query.
@@ -254,16 +258,22 @@ type listView struct {
 	// many need a look (R50), and Shown how many the query leaves. Down is how
 	// many of those hosts do not answer.
 	Total, Services, HostCount, Look, Shown, Down int
-	LookHref                                      string
-	Legends                                       []legend
-	Tip                                           *tipView
+	// Asking is set while one of those hosts has nothing to show yet.
+	Asking   bool
+	LookHref string
+	// Next is what the page asks for as soon as it shows this, "" for nothing
+	// before the next time it is due.
+	Next    string
+	Legends []legend
+	Tip     *tipView
 }
 
 // ClearHref is the list without filters, as list or tiles as it is now.
 func (v listView) ClearHref() string { return listQuery{Tiles: v.Query.Tiles}.Href() }
 
-// Empty tells whether the filters other than the host leave no application.
-func (v listView) Empty() bool { return v.Shown == 0 && v.Query.narrowed() }
+// Empty tells whether the filters other than the host leave no application,
+// which is not known before every host told its own.
+func (v listView) Empty() bool { return v.Shown == 0 && !v.Asking && v.Query.narrowed() }
 
 // list draws the application list from what every agent answers (R49). A
 // host that does not answer within askLimit shows as not answering.
@@ -273,28 +283,62 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		names = append(names, a.Name)
 	}
 	q := readQuery(r.URL.Query(), names)
-	v := buildList(s.ask(r.Context()), q)
+	look := quick(r)
+	v := buildList(s.ask(r.Context(), look > 0), q)
+	if look > 0 {
+		// What it showed is from before, so the page asks on.
+		v.Next = "/list"
+		if v.Asking && look < looks {
+			v.Next = fmt.Sprintf("/list?quick=%d", look+1)
+		}
+	}
 	if r.Header.Get("HX-Request") == "true" {
 		w.Header().Set("HX-Replace-Url", q.Href())
 	}
 	s.render(w, r, http.StatusOK, "list", v)
 }
 
-// ask asks every agent for its state at once.
-func (s *Server) ask(ctx context.Context) []hostPart {
+// quick tells the first looks of a page that opens, counted from 1, and is 0
+// for every other request. A first look has something to show soon: it gets the
+// last state of each host. Its answer then has the page ask for the state now,
+// which can take seconds. They go one after the other, so what is older never
+// comes last.
+func quick(r *http.Request) int {
+	if !r.URL.Query().Has("quick") {
+		return 0
+	}
+	n, _ := strconv.Atoi(r.URL.Query().Get("quick"))
+	return max(n, 1)
+}
+
+// quickLimit is how long a first look waits for a host, and looks how many
+// there are at most while one of them has nothing to show yet.
+var quickLimit = time.Second
+
+const looks = 3
+
+// ask asks every agent for its state at once. With quick it asks for the last
+// one, and a host that has none in a moment is still asked.
+func (s *Server) ask(ctx context.Context, quick bool) []hostPart {
+	limit, state := askLimit, (*server.Agent).Status
+	if quick {
+		limit, state = quickLimit, (*server.Agent).Last
+	}
 	parts := make([]hostPart, len(s.cfg.Agents))
 	var wg sync.WaitGroup
 	for i, a := range s.cfg.Agents {
 		wg.Go(func() {
-			c, cancel := context.WithTimeout(ctx, askLimit)
+			c, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
 			p := hostPart{Name: a.Name}
-			report, err := a.Status(c)
+			report, err := state(a, c)
 			switch {
 			case err == nil:
 				p.Report = report
 			case ctx.Err() != nil:
 				p.Err = err.Error()
+			case quick && c.Err() != nil:
+				p.Asking = true
 			case errors.Is(c.Err(), context.DeadlineExceeded):
 				p.Err = uif("the agent did not answer within %s", askLimit)
 				s.cfg.Log.Warn("agent", "host", a.Name, "err", p.Err)
@@ -332,7 +376,8 @@ func buildList(parts []hostPart, q listQuery) listView {
 		if p.Err != "" {
 			v.Down++
 		}
-		p.Show = p.Err != "" || len(p.Apps) > 0 || !q.narrowed()
+		v.Asking = v.Asking || p.Asking
+		p.Show = p.Err != "" || p.Asking || len(p.Apps) > 0 || !q.narrowed()
 		v.Total += len(p.All)
 		v.Look += p.Look
 		if len(p.All) > 0 {

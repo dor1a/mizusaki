@@ -10,6 +10,7 @@
 package web
 
 import (
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -217,7 +218,7 @@ func initial(name string) string {
 func (s *Server) render(w http.ResponseWriter, r *http.Request, code int, name string, data any) {
 	if p, ok := data.(page); ok {
 		p.Version = s.cfg.Version
-		if r != nil {
+		if r != nil && p.Back == "" {
 			p.Back = r.URL.RequestURI()
 		}
 		data = p
@@ -345,6 +346,9 @@ type appView struct {
 	Nodes   []treeNode
 	// MountsErr is why the files the services mount are not in the tree.
 	MountsErr string
+	// Next is what the page asks for as soon as it shows this, "" for nothing
+	// before the next time it is due.
+	Next string
 }
 
 func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
@@ -353,13 +357,28 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := appView{Host: a.Name}
-	report, err := a.Status(r.Context())
+	ctx, state, first := r.Context(), (*server.Agent).Status, quick(r) > 0
+	if first {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, quickLimit)
+		defer cancel()
+		state = (*server.Agent).Last
+	}
+	report, err := state(a, ctx)
 	if err == nil {
 		err = server.ErrNoStack
 		for _, st := range report.Stacks {
 			if st.Name == r.PathValue("app") {
 				v.Stack, v.Report, v.SourceIssue, err = st, report, sourceIssue(report.Source), nil
 			}
+		}
+	}
+	if first {
+		// What it shows is from before, or nothing: the page asks on.
+		v.Next = r.URL.EscapedPath()
+		if err != nil {
+			s.render(w, r, http.StatusOK, "app-asking", v)
+			return
 		}
 	}
 	if err != nil {
@@ -382,7 +401,7 @@ func (s *Server) appStatus(w http.ResponseWriter, r *http.Request) {
 	v.Syncing = report.Syncing != nil && report.Syncing.Stack == v.Stack.Name
 	var mounts protocol.Mounts
 	if !v.Stack.New && v.Stack.Sync != status.Unknown {
-		if mounts, err = a.Mounts(r.Context(), v.Stack.Name); err != nil {
+		if mounts, err = a.Mounts(ctx, v.Stack.Name); err != nil && !first {
 			v.MountsErr = err.Error()
 		}
 	}
@@ -542,7 +561,9 @@ func (s *Server) authError(w http.ResponseWriter, r *http.Request, code int, why
 	case auth.NotInGroup:
 		n = notice{Title: ui("No access"), Text: uif("You signed in, but you are not in the group that may use mizusaki (%s).", s.cfg.Auth.Group())}
 	}
-	s.render(w, r, code, "notice", page{Page: "notice", Title: requestLang(r).T(n.Title), Notice: n})
+	// Its address is where the provider sent the browser back to, which works
+	// only once, so the language menu goes to the start.
+	s.render(w, r, code, "notice", page{Page: "notice", Title: requestLang(r).T(n.Title), Notice: n, Back: "/"})
 }
 
 // class is the color of a sync status or a health.

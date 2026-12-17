@@ -16,6 +16,7 @@
 <body hx-headers='{"{{langHeader}}": "{{lang}}"}' data-asking="{{t "Asking…"}}" data-loading="{{t "Loading"}}" data-close="{{t "Close"}}" data-fold="{{t "Fold"}}" data-unfold="{{t "Unfold"}}" data-light="{{t "Switch to light mode"}}" data-dark="{{t "Switch to dark mode"}}">
 {{if eq .Page "notice"}}
 <main class="solo">
+{{template "lang-menu" .}}
 {{else}}
 <div class="layout">
 <aside class="sidebar">
@@ -31,11 +32,6 @@
     {{end}}
   </nav>
   <div class="side-foot">
-    <form class="lang-menu" method="post" action="/lang">
-      <input type="hidden" name="back" value="{{.Back}}">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg>
-      {{range langs}}<button type="submit" name="lang" value="{{.Code}}"{{if .Current}} aria-current="true" disabled{{end}}>{{.Name}}</button>{{end}}
-    </form>
     {{with .User}}<div class="account">
       <span class="who" title="{{tf "Signed in as %s" .Name}}"><span class="face" aria-hidden="true">{{$.Initial}}</span><span class="name">{{.Name}}</span></span>
       <a class="icon-btn" href="{{.LogoutURL}}" title="{{t "Sign out"}}" aria-label="{{t "Sign out"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10"/></svg></a>
@@ -44,7 +40,19 @@
   </div>
 </aside>
 <main class="content">
+{{template "lang-menu" .}}
 {{end}}
+{{- end}}
+
+{{/* The globe at the top right of every page (R54). It opens without scripts. */}}
+{{define "lang-menu" -}}
+<details class="lang-menu" id="lang-menu">
+  <summary class="icon-btn" title="{{t "Language"}}" aria-label="{{t "Language"}}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z"/></svg></summary>
+  <form method="post" action="/lang">
+    <input type="hidden" name="back" value="{{.Back}}">
+    {{range langs}}<button type="submit" name="lang" value="{{.Code}}"{{if .Current}} aria-current="true" disabled{{end}}><span>{{.Name}}</span>{{if .Current}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>{{end}}</button>{{end}}
+  </form>
+</details>
 {{- end}}
 
 {{define "bottom" -}}
@@ -77,7 +85,7 @@
   <span class="grow"><input type="search" name="q" id="f-q" value="{{.List.Q}}" maxlength="100" placeholder="{{t "Search applications and services"}}" aria-label="{{t "Search applications and services"}}"></span>
   <span class="seg" role="radiogroup" aria-label="{{t "View"}}"><label><input type="radio" name="view" value="list"{{if not .List.Tiles}} checked{{end}}>{{t "List"}}</label><label><input type="radio" name="view" value="tiles"{{if .List.Tiles}} checked{{end}}>{{t "Tiles"}}</label></span>
 </form>
-<div id="apps" hx-get="/list" hx-include="#filters" hx-trigger="load, every 10s, refresh" hx-sync="this:queue last"><p class="muted">{{t "Asking the hosts…"}}</p></div>
+<div id="apps" hx-get="/list" hx-include="#filters" hx-trigger="every 10s, refresh" hx-sync="this:queue last"><p class="muted" hx-get="/list?quick" hx-trigger="load" hx-target="#apps">{{t "Asking the hosts…"}}</p></div>
 {{template "bottom" .}}
 {{- end}}
 
@@ -88,6 +96,7 @@
     <span class="dot{{if .Bad}} bad{{else if .Look}} warn{{end}}"></span>
     <h2>{{.Name}}</h2>
     {{if .Err}}<span class="chip bad">{{t "not answering"}}</span>
+    {{else if .Asking}}<span class="chip">{{t "Asking…"}}</span>
     {{else}}{{with .Report}}
     <span class="chip" title="{{local .Time}}">{{tf "agent %s" (ago .Time)}}</span>
     <span class="chip">{{t "checkout"}} <code>{{short .Checkout.Commit}}</code></span>
@@ -111,9 +120,10 @@
     <thead><tr><th class="c-name">{{t "Application"}}</th><th class="c-health">{{t "Health"}}</th><th class="c-sync">{{t "Sync"}}</th><th class="c-svc">{{t "Services"}}</th><th>{{t "Deployed"}}</th><th class="c-auto">{{t "Auto sync"}}</th><th class="c-last">{{t "Last sync"}}</th></tr></thead>
     <tbody>{{range .Apps}}{{template "app-row" .}}{{end}}</tbody>
   </table></div>
-  {{end}}{{else if not .Err}}<p class="msg muted">{{t "No applications on this host."}}{{if $.Query.Host}} <a href="{{$.ClearHref}}" data-clear>{{t "Show all applications"}}</a>{{end}}</p>{{end}}
+  {{end}}{{else if not (or .Err .Asking)}}<p class="msg muted">{{t "No applications on this host."}}{{if $.Query.Host}} <a href="{{$.ClearHref}}" data-clear>{{t "Show all applications"}}</a>{{end}}</p>{{end}}
 </section>
 {{end}}{{end}}
+{{with .Next}}<span hidden hx-get="{{.}}" hx-trigger="load" hx-target="#apps"></span>{{end}}
 {{if .Empty}}<div class="card muted">{{t "No application matches these filters."}} <a href="{{.ClearHref}}" data-clear>{{t "Show all applications"}}</a></div>{{end}}
 <div class="cards" id="cards" hx-swap-oob="true">
   <div class="scard">
@@ -194,7 +204,7 @@
 <p class="crumb"><a href="/">{{t "Applications"}}</a> / <a href="/?host={{.Host}}">{{.Host}}</a></p>
 <h1 class="title">{{.App}}</h1>
 <div id="pause-msg" aria-live="polite"></div>
-<div id="app-status" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"><p class="muted">{{tf "Asking %s…" .Host}}</p></div>
+<div id="app-status" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status" hx-trigger="every 10s, synced from:body" hx-sync="this:queue last"><p class="muted" hx-get="/apps/{{seg .Host}}/{{seg .App}}/status?quick" hx-trigger="load" hx-target="#app-status">{{tf "Asking %s…" .Host}}</p></div>
 <div id="sync-msg" aria-live="polite"></div>
 <section class="resources" id="resources" data-view="tree" data-base="/apps/{{seg .Host}}/{{seg .App}}">
   <div class="tree-tools">
@@ -215,7 +225,7 @@
 <div id="app-pending"></div>
 <div id="diff" hx-get="/apps/{{seg .Host}}/{{seg .App}}/diff" hx-trigger="load" hx-swap="outerHTML"></div>
 <h2 class="section-title">{{t "Syncs"}}</h2>
-<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/history" hx-trigger="load, every 10s, synced from:body" hx-sync="this:drop"></div>
+<div hx-get="/apps/{{seg .Host}}/{{seg .App}}/history" hx-trigger="load, every 10s, synced from:body" hx-sync="this:queue last"></div>
 <div class="backdrop" id="backdrop" hidden></div>
 <aside class="drawer" id="drawer" hidden aria-label="{{t "Details"}}"><div id="drawer-content"></div></aside>
 {{template "bottom" .}}
@@ -254,7 +264,13 @@
 {{with .}}<p class="commit" title="{{.Subject}}{{with .Body}}&#10;&#10;{{.}}{{end}}&#10;&#10;{{local .Time}}"><b>{{.Author}}</b>: {{first .Subject}}</p>{{end}}
 {{- end}}
 
+{{/* A first look that found nothing goes on as the page began. */}}
+{{define "app-asking" -}}
+<p class="muted" hx-get="{{.Next}}" hx-trigger="load" hx-target="#app-status">{{tf "Asking %s…" .Host}}</p>
+{{- end}}
+
 {{define "app-status" -}}
+{{with .Next}}<span hidden hx-get="{{.}}" hx-trigger="load" hx-target="#app-status"></span>{{end}}
 {{if .Err}}<p class="msg bad">{{t .Err}}</p>
 {{if .Gone}}<div id="tree-src" hidden hx-swap-oob="true"></div>
 <div id="svc-list" class="list-only" hx-swap-oob="true"></div>

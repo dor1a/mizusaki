@@ -76,7 +76,7 @@ The Sync button on an application's page opens the Sync panel, shaped like Argo 
 
 History and rollback lists the syncs the agent keeps for an application, the last 20 and the failed ones too, newest first: when each started, how long it took, who or what started it, how it ended, how long its commit stayed deployed, and that commit's author and subject. A click opens one in Sync status. A rollback is a commit in Git: a successful sync that moved the checkout offers a `git restore` command that takes the application's directory back to the commit before it, to run in a clone, read and push. Files the stack mounts from outside its directory stay as they are.
 
-The globe menu at the foot of the sidebar switches the web UI between English and Korean, and a cookie keeps the choice. Discord messages, the API and the logs stay in English.
+The globe menu at the top right switches the web UI between English and Korean, and a cookie keeps the choice. Discord messages, the API and the logs stay in English.
 
 Stacks that stay manual, such as the VPN and the agents themselves, are listed in `.cd/mizusaki.json` at the top of the repository:
 

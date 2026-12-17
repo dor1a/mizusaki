@@ -18,7 +18,7 @@ type lang string
 const (
 	english lang = "en"
 	korean  lang = "ko"
-	// langCookie keeps the language a browser chose in the sidebar's menu.
+	// langCookie keeps the language a browser chose in the menu.
 	langCookie = "mizusaki_lang"
 	// langHeader carries the language of the page an HTMX request comes
 	// from, so a part that reloads matches its page even after another tab
