@@ -556,6 +556,15 @@
     // An answer on its way is from before the sync, so it is not shown. This
     // runs before the box asks again for the same event.
     document.addEventListener("synced", function () { if (statusBox) htmx.trigger(statusBox, "htmx:abort"); }, true);
+    // What asked can be gone by the time its answer says so: a panel closed, a
+    // button replaced. Its event then never reaches the page.
+    document.body.addEventListener("htmx:beforeRequest", function (e) {
+      var xhr = e.detail.xhr, from = e.detail.elt;
+      if (xhr && e.detail.requestConfig.verb !== "get") xhr.addEventListener("load", function () {
+        var says = xhr.getResponseHeader("HX-Trigger");
+        if (says && says.indexOf("synced") >= 0 && !document.contains(from)) htmx.trigger(document.body, "synced");
+      });
+    });
     // A sync that started opens Sync status.
     document.body.addEventListener("mizusaki-open", function (e) {
       if (e.detail && e.detail.value) open(e.detail.value);

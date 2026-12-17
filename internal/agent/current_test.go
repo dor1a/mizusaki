@@ -140,6 +140,33 @@ func TestReportOverChangesWithoutEnd(t *testing.T) {
 	}
 }
 
+// A sync that begins while the look for drift reads the state leaves it
+// without a word: containers come and go in a sync.
+func TestWatchOverTheStartOfASync(t *testing.T) {
+	w := newWatcher(t)
+	w.setLabel("50-apps", "other")
+	w.polls(1)
+	var began atomic.Bool
+	w.wrap(func(run command) command {
+		return func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, string, error) {
+			if slices.Contains(args, "--hash") && !began.Swap(true) {
+				w.api.mark(&history.Run{Stack: "50-apps", Result: history.Running})
+			}
+			return run(ctx, dir, env, name, args...)
+		}
+	})
+	n := len(w.api.teller.kept)
+	w.api.watch()
+	if got := w.api.teller.kept[n:]; !began.Load() || len(got) != 0 {
+		t.Errorf("began %v, told %+v", began.Load(), got)
+	}
+	w.api.mark(nil)
+	w.api.watch()
+	if len(w.api.teller.kept) == n {
+		t.Error("nothing is told after the sync either")
+	}
+}
+
 // Who decides by a report gets one that began after they asked, and leaves the
 // last one to the pages that open meanwhile.
 func TestReportNow(t *testing.T) {
