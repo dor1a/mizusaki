@@ -26,6 +26,17 @@ publish() { # <message>
   git commit -qm "$1"
   git push -q origin HEAD:main
   git log -1 --format='in Git: %h %s'
+  tell
+}
+tell() { # tells the server of the push, signed as GitHub signs a webhook
+  body='{"ref":"refs/heads/main"}'
+  sum=$(printf %s "$body" | openssl dgst -sha256 -hmac "$LOCAL_WEBHOOK_SECRET" | sed 's/^.*= //')
+  if said=$(wget -q -O - --header "X-GitHub-Event: push" --header "X-Hub-Signature-256: sha256=$sum" \
+    --header "Content-Type: application/json" --post-data "$body" http://server:7787/hooks/github 2>/dev/null); then
+    echo "webhook: $said"
+  else
+    echo "webhook: the server is not up yet; the agents fetch at their next poll"
+  fi
 }
 case $1 in
 change) # someone pushes a change to this host's 50-apps

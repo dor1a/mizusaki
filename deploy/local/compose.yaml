@@ -9,6 +9,8 @@ x-host: &host
   privileged: true
   environment:
     DOCKER_TLS_CERTDIR: ""
+    # try.sh signs what it tells the server of a push with it, as GitHub does.
+    LOCAL_WEBHOOK_SECRET: local-webhook-0123456789abcdef0123456789
   healthcheck:
     test: ["CMD", "docker", "info"]
     interval: 2s
@@ -33,7 +35,9 @@ x-agent-env: &agent-env
   MIZUSAKI_AGENT_DIR: /docker/compose
   MIZUSAKI_AGENT_ENV_FILE: .env
   MIZUSAKI_AGENT_REPO: /srv/compose-stack.git
-  MIZUSAKI_AGENT_POLL: 10s
+  # A push reaches the agents through the server's webhook at once, so the
+  # poll only has to find what changes on a host by hand.
+  MIZUSAKI_AGENT_POLL: 1m
   MIZUSAKI_AGENT_DISCORD_WEBHOOK_URL: http://hook:7788/api/webhooks/1/local-token
 
 services:
@@ -85,6 +89,7 @@ services:
       MIZUSAKI_AGENTS: alpha=http://alpha:7788,beta=http://beta:7788
       MIZUSAKI_TOKEN_ALPHA: local-alpha-0123456789abcdef0123456789
       MIZUSAKI_TOKEN_BETA: local-beta-0123456789abcdef0123456789
+      MIZUSAKI_WEBHOOK_SECRET: local-webhook-0123456789abcdef0123456789
       TZ: ${TZ:-Asia/Seoul}
 
   # A stand-in for Discord that takes what the agents post. The web UI's

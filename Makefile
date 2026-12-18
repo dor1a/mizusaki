@@ -73,7 +73,10 @@ local-sso: local
 #	                         synced on its own: Discord hears of it two polls
 #	                         later (local-alpha-up brings it back)
 #
-# What the agents tell Discord shows on the web UI's Notifications page.
+# Each step that pushes tells the server as GitHub's webhook would, so the
+# agents fetch at once; what changes on a host by hand shows at the next poll,
+# a minute at most. What the agents tell Discord shows on the web UI's
+# Notifications page.
 local: local-down
 	docker build -q --target server --build-arg VERSION=$(VERSION) -t mizusaki:local .
 	docker build -q --target agent --build-arg VERSION=$(VERSION) -t mizusaki-agent:local .
