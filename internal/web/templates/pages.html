@@ -28,7 +28,7 @@
   </nav>
   <nav class="side-hosts" id="side-hosts" aria-label="{{t "Hosts"}}">
     <h3>{{t "Hosts"}}</h3>
-    {{range .Hosts}}<a href="/?host={{.}}"{{if eq . $.Host}} aria-current="true"{{end}}><span class="hn">{{.}}</span></a>
+    {{range .Hosts}}<a href="/?host={{.}}"{{if eq . $.Host}} aria-current="true"{{end}}>{{if eq $.Page "home"}}<span class="dot never" aria-hidden="true"></span>{{end}}<span class="hn">{{.}}</span></a>
     {{end}}
   </nav>
   <div class="side-foot">
@@ -150,7 +150,7 @@
 <span id="git-tip" hx-swap-oob="true">{{with .Tip}}<span class="chip" title="{{with .Commit}}{{.Author}}: {{first .Subject}}{{else}}{{.ID}}{{end}}">{{tf "Git %s" .Branch}} <code>{{short .ID}}</code>{{with .Commit}} {{ago .Time}}{{end}}</span>{{end}}</span>
 <nav class="side-hosts" id="side-hosts" aria-label="{{t "Hosts"}}" hx-swap-oob="true">
   <h3>{{t "Hosts"}}</h3>
-  {{range .Side}}<a href="/?host={{.Name}}"{{if eq .Name $.Query.Host}} aria-current="true"{{end}}><span class="hn">{{.Name}}</span>{{if .Err}}<span class="count" title="{{t "The agent does not answer"}}">!</span>{{else if .Look}}<span class="count" title="{{if eq .Look 1}}{{t "1 application needs a look"}}{{else}}{{tf "%s need a look" (many .Look "application")}}{{end}}">{{.Look}}</span>{{end}}</a>
+  {{range .Side}}<a href="/?host={{.Name}}"{{if eq .Name $.Query.Host}} aria-current="true"{{end}}><span class="dot{{if .Bad}} bad{{else if .Asking}} never{{else if .Look}} warn{{end}}" aria-hidden="true"></span><span class="hn">{{.Name}}</span>{{if .Err}}<span class="count" title="{{t "The agent does not answer"}}">!</span>{{else if .Look}}<span class="count" title="{{if eq .Look 1}}{{t "1 application needs a look"}}{{else}}{{tf "%s need a look" (many .Look "application")}}{{end}}">{{.Look}}</span>{{end}}</a>
   {{end}}
 </nav>
 {{- end}}
