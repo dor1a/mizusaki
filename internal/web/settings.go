@@ -12,6 +12,8 @@ type serverView struct {
 	Agents []agentRow
 	// Issuer is "" when the pages have no sign-in.
 	PublicURL, Issuer, Group string
+	// Webhook is whether the GitHub webhook is on (R60), not its secret.
+	Webhook bool
 }
 
 type agentRow struct{ Name, URL string }
@@ -21,7 +23,7 @@ type agentRow struct{ Name, URL string }
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(r, "settings", requestLang(r).T(ui("Settings")))
 	p.Shown = p.Hosts
-	v := &serverView{}
+	v := &serverView{Webhook: s.cfg.GitHub != nil}
 	for _, a := range s.cfg.Agents {
 		v.Agents = append(v.Agents, agentRow{Name: a.Name, URL: a.URL()})
 	}

@@ -72,6 +72,9 @@ type API struct {
 
 	fetching sync.Mutex
 	failing  bool
+	// wake cuts Follow's wait short (R60). It holds one: pushes heard while
+	// one is waiting are the same fetch.
+	wake chan struct{}
 
 	// syncing is held while a sync runs, so one runs at a time (R9, R29).
 	syncing sync.Mutex
@@ -110,7 +113,7 @@ func NewAPI(a *Agent, c Config, token string, log *slog.Logger) (*API, error) {
 		return nil, fmt.Errorf("MIZUSAKI_AGENT_TOKEN must be at least %d characters; `openssl rand -hex 32` makes one", MinTokenLength)
 	}
 	s := &API{agent: a, token: token, poll: c.Poll, log: log, catchUpLimit: catchUpLimit, syncLimit: syncLimit, teller: newTeller(c),
-		watches: map[string]*history.Watch{}, fine: map[string]string{}, cleared: map[string]string{}}
+		watches: map[string]*history.Watch{}, fine: map[string]string{}, cleared: map[string]string{}, wake: make(chan struct{}, 1)}
 	s.setup = protocol.Settings{Agent: buildinfo.Version, Dir: c.Dir, EnvFile: c.EnvFile, Data: c.Data, Discord: c.Webhook != "", WebURL: c.WebURL}
 	if c.Webhook != "" {
 		s.setup.Webhook = notify.Redact(c.Webhook)
@@ -146,6 +149,11 @@ func (s *API) Follow(ctx context.Context) {
 		// What was left to send is logged before the agent stops.
 		defer func() { <-sent }()
 	}
+	// due is when the next fetch on schedule is. A wake for a push (R60)
+	// fetches in between and leaves it where it is: what is wrong is told
+	// after looks a poll apart (R42), and the looks come on schedule only,
+	// neither sooner nor later for a push.
+	due := time.Now()
 	for {
 		if s.agent.source != nil {
 			// What Git has now is not known after a failed fetch: a commit
@@ -156,11 +164,18 @@ func (s *API) Follow(ctx context.Context) {
 				s.note("no automatic sync after a fetch that failed")
 			}
 		}
-		s.watch()
+		if now := time.Now(); !now.Before(due) {
+			due = now.Add(s.poll)
+			s.watch()
+		}
+		wait := time.NewTimer(time.Until(due))
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return
-		case <-time.After(s.poll):
+		case <-wait.C:
+		case <-s.wake:
+			wait.Stop()
 		}
 	}
 }
@@ -383,6 +398,7 @@ func (s *API) Handler() http.Handler {
 	api.HandleFunc("GET "+protocol.PathContainer, s.containerAnswer)
 	api.HandleFunc("GET "+protocol.PathMessages, s.messages)
 	api.HandleFunc("GET "+protocol.PathSettings, s.settingsAnswer)
+	api.HandleFunc("POST "+protocol.PathFetch, s.fetchSoon)
 	mux := http.NewServeMux()
 	httpd.Health(mux)
 	mux.Handle("/", s.guard(api))
@@ -406,6 +422,33 @@ func (s *API) guard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// fetchSoon wakes Follow, so a push the server heard of (R60) is fetched,
+// and the automatic stacks synced, now rather than at the next poll. It
+// answers before the fetch, which runs in Follow as every fetch on schedule
+// does. A push to a branch the agent does not follow is let go.
+func (s *API) fetchSoon(w http.ResponseWriter, req *http.Request) {
+	var body protocol.FetchRequest
+	if err := json.NewDecoder(io.LimitReader(req.Body, 4<<10)).Decode(&body); err != nil {
+		fail(w, http.StatusBadRequest, "the request is not a fetch request")
+		return
+	}
+	switch {
+	case s.agent == nil || s.agent.source == nil:
+		answer(w, http.StatusOK, protocol.FetchAnswer{Reason: protocol.ReasonNoRepository})
+		return
+	case body.Ref != "" && body.Ref != "refs/heads/"+s.agent.source.Branch:
+		answer(w, http.StatusOK, protocol.FetchAnswer{Reason: protocol.ReasonOtherBranch})
+		return
+	}
+	answer(w, http.StatusAccepted, protocol.FetchAnswer{Woken: true})
+	// The answer goes out before Follow starts to fetch.
+	http.NewResponseController(w).Flush()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (s *API) status(w http.ResponseWriter, req *http.Request) {

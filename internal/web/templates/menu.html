@@ -40,6 +40,7 @@
     {{with .Issuer}}<tr><th scope="row">{{t "Issuer"}}</th><td><code>{{.}}</code></td></tr>{{end}}
     {{with .Group}}<tr><th scope="row">{{t "Allowed group"}}</th><td><code>{{.}}</code></td></tr>{{end}}
     {{with .PublicURL}}<tr><th scope="row">{{t "Address"}}</th><td><code>{{.}}</code></td></tr>{{end}}
+    <tr><th scope="row">{{t "GitHub webhook"}}</th><td>{{if .Webhook}}{{t "on:"}} <code>POST /hooks/github</code> {{t "takes the push events signed with the secret"}}{{else}}{{t "off: the agents fetch at their poll"}}{{end}}</td></tr>
     </tbody>
   </table></div>
   {{with .Agents}}

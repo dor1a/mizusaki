@@ -118,3 +118,26 @@ func TestPreviewAddressesThatPass(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadWebhook(t *testing.T) {
+	long := strings.Repeat("s", 32)
+	for _, c := range []struct{ name, secret, want string }{
+		{"none", "", ""},
+		{"long enough", long, ""},
+		{"32 characters of more bytes", strings.Repeat("가", 32), ""},
+		{"short", long[1:], "at least 32 characters"},
+		{"11 characters of 33 bytes", strings.Repeat("가", 11), "at least 32 characters"},
+		{"a space at the end", long + " ", "white space"},
+		{"a line break at the start", "\n" + long, "white space"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			secret, err := loadWebhook(c.secret)
+			switch {
+			case c.want == "" && (err != nil || secret != c.secret):
+				t.Errorf("got %q, %v", secret, err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), strings.TrimSpace(c.secret))):
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}

@@ -37,6 +37,8 @@ const (
 	// PathMessages answers Messages, and PathSettings Settings.
 	PathMessages = "/api/v1/messages"
 	PathSettings = "/api/v1/settings"
+	// PathFetch is a POST of a FetchRequest, answered with a FetchAnswer.
+	PathFetch = "/api/v1/fetch"
 )
 
 // SyncRequest asks an agent to sync one stack. It answers 202 with the
@@ -148,6 +150,28 @@ type PauseRequest struct {
 	// User is who asks, as the server names them.
 	User string `json:"user"`
 }
+
+// FetchRequest tells an agent that Git has a push (R60), so it fetches and
+// syncs its automatic stacks now rather than at the end of its wait.
+type FetchRequest struct {
+	// Ref is the ref pushed, such as refs/heads/main. An agent that follows
+	// another branch lets it go; "" is any.
+	Ref string `json:"ref,omitempty"`
+}
+
+// FetchAnswer says whether the agent will fetch. It answers before the
+// fetch runs, so it holds nothing of what the fetch finds.
+type FetchAnswer struct {
+	Woken bool `json:"woken"`
+	// Reason is why not, when not: one of the Reason constants.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Why an agent does not fetch, in FetchAnswer.
+const (
+	ReasonNoRepository = "this agent follows no repository"
+	ReasonOtherBranch  = "this agent follows another branch"
+)
 
 // Report is the state of a host's stacks at one time.
 type Report struct {

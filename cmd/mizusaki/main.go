@@ -22,6 +22,7 @@ import (
 
 	"github.com/dor1a/mizusaki/internal/auth"
 	"github.com/dor1a/mizusaki/internal/buildinfo"
+	"github.com/dor1a/mizusaki/internal/hook"
 	"github.com/dor1a/mizusaki/internal/httpd"
 	"github.com/dor1a/mizusaki/internal/web"
 )
@@ -89,10 +90,15 @@ func serve() error {
 	agents, agentsErr := loadAgents(env)
 	settings, authErr := loadAuth(env)
 	preview, previewErr := loadLinkPreview(env)
-	if err := errors.Join(agentsErr, authErr, previewErr); err != nil {
+	secret, hookErr := loadWebhook(os.Getenv("MIZUSAKI_WEBHOOK_SECRET"))
+	if err := errors.Join(agentsErr, authErr, previewErr, hookErr); err != nil {
 		return err
 	}
 	config := web.Config{Agents: agents, Version: buildinfo.Version, LinkPreview: preview, Log: slog.Default()}
+	if secret != "" {
+		config.GitHub = hook.NewGitHub(secret, hookAgents(agents), slog.Default())
+		slog.Info("GitHub webhook on", "path", "/hooks/github")
+	}
 	if settings != nil {
 		config.Auth = auth.New(*settings, slog.Default())
 	} else {

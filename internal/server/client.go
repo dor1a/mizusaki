@@ -152,6 +152,18 @@ func (a *Agent) Settings(ctx context.Context) (protocol.Settings, error) {
 }
 
 // URL is where the server reaches the agent.
+// Fetch tells the agent that ref was pushed (R60), so it fetches now. The
+// agent answers before it fetches.
+func (a *Agent) Fetch(ctx context.Context, ref string) (protocol.FetchAnswer, error) {
+	var out protocol.FetchAnswer
+	err := a.call(ctx, http.MethodPost, protocol.PathFetch, protocol.FetchRequest{Ref: ref}, &out)
+	if errors.Is(err, ErrNoStack) {
+		// An agent of an earlier release has no such path.
+		err = errors.New("the agent takes no fetch request; run the same release of both")
+	}
+	return out, err
+}
+
 func (a *Agent) URL() string { return a.url }
 
 func stackPath(path, stack string) string {

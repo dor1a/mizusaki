@@ -50,7 +50,10 @@ type Config struct {
 	Version string
 	// LinkPreview is what link previews show (R59).
 	LinkPreview LinkPreview
-	Log         *slog.Logger
+	// GitHub takes the deliveries of a GitHub webhook at POST /hooks/github,
+	// outside sign-in (R60); nil leaves the route out.
+	GitHub http.Handler
+	Log    *slog.Logger
 }
 
 // Server renders the pages.
@@ -119,8 +122,9 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Handler returns the routes. With sign-in on, only /healthz, the static files
-// and the sign-in routes are open.
+// Handler returns the routes. With sign-in on, only /healthz, the static files,
+// the sign-in routes and the webhook, which checks a signature instead, are
+// open.
 func (s *Server) Handler() http.Handler {
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", s.home)
@@ -151,6 +155,9 @@ func (s *Server) Handler() http.Handler {
 	httpd.Health(mux)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.Handle("POST /lang", lang)
+	if s.cfg.GitHub != nil {
+		mux.Handle("POST /hooks/github", s.cfg.GitHub)
+	}
 	if a := s.cfg.Auth; a != nil {
 		mux.HandleFunc("GET /login", a.Login)
 		mux.HandleFunc("GET /oauth/callback", a.Callback)

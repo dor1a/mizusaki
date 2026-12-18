@@ -9,9 +9,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/dor1a/mizusaki/internal/agent"
 	"github.com/dor1a/mizusaki/internal/auth"
+	"github.com/dor1a/mizusaki/internal/hook"
 	"github.com/dor1a/mizusaki/internal/server"
 	"github.com/dor1a/mizusaki/internal/web"
 )
@@ -127,6 +129,30 @@ func loadLinkPreview(get func(key, def string) string) (web.LinkPreview, error) 
 		errs = append(errs, fmt.Errorf("MIZUSAKI_OG_IMAGE must be an http or https address with a host and no user name, such as https://cdn.example.com/mizusaki.png, got %q", redacted(p.Image)))
 	}
 	return p, errors.Join(errs...)
+}
+
+// loadWebhook checks the secret of the GitHub webhook (R60) as it is set:
+// GitHub signs with it byte for byte, so it is not trimmed. Empty leaves the
+// webhook out, and the agents go by their poll alone.
+func loadWebhook(secret string) (string, error) {
+	switch {
+	case secret == "":
+		return "", nil
+	case strings.TrimSpace(secret) != secret:
+		return "", errors.New("MIZUSAKI_WEBHOOK_SECRET starts or ends with white space; GitHub would sign with it as typed there, so set it without")
+	case utf8.RuneCountInString(secret) < hook.MinSecretLength:
+		return "", fmt.Errorf("MIZUSAKI_WEBHOOK_SECRET must be at least %d characters; `openssl rand -hex 32` makes one", hook.MinSecretLength)
+	}
+	return secret, nil
+}
+
+// hookAgents are the agents a webhook delivery tells of a push.
+func hookAgents(agents []*server.Agent) []hook.Agent {
+	list := make([]hook.Agent, len(agents))
+	for i, a := range agents {
+		list[i] = hook.Agent{Name: a.Name, Fetch: a.Fetch}
+	}
+	return list
 }
 
 // rootURL tells whether s is an http or https address with no path, query

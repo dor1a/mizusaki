@@ -109,7 +109,7 @@ var (
 
 // writtenAsIs are words the templates write as they are on purpose: the
 // name, and what a person types or reads in a shell.
-var writtenAsIs = []string{"mizusaki", "mizusaki.files: ignore", "docker logs", "sha256:", "prune", ".env", ".cd/mizusaki.json"}
+var writtenAsIs = []string{"mizusaki", "mizusaki.files: ignore", "docker logs", "sha256:", "prune", ".env", ".cd/mizusaki.json", "POST /hooks/github"}
 
 // templateLiterals are the words the templates write outside t and tf: text
 // between tags and the text of attributes people read.
