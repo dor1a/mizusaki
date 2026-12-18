@@ -17,6 +17,7 @@
 - Syncs by hand or on its own, with self-heal, prune (off by default), sync windows that keep it out of the way of scheduled work, a history of what it deployed, and rollback.
 - Judges containers without a health check by how long they keep running, whether they restart, and how they exit.
 - Runs a small agent on each Docker host and a server that holds the web UI. The server keeps no state of its own: what to deploy lives in Git, and the deploy history lives with the agents, so a second server can run next to the first. Each agent sends its own Discord messages.
+- A link to the server shows its name, a one-line description and a card in chat apps. With sign-in on, the link-preview fetchers of Telegram, Discord, KakaoTalk, Slack and others get a page with only that, since they cannot sign in; people are still sent to sign in.
 
 [The plan](docs/PLAN.md) has the design decisions and the reasons for them.
 
@@ -245,12 +246,13 @@ Both binaries read their settings from environment variables. [.env.example](.en
 | `MIZUSAKI_AGENTS` | | The agents, separated by commas: `web1=http://192.0.2.1:7788,web2=http://192.0.2.2:7788`. A name has lowercase letters, digits and hyphens |
 | `MIZUSAKI_TOKEN_<NAME>` | | The token of each agent, with its name in upper case and `_` for `-`: `MIZUSAKI_TOKEN_WEB1` |
 | `MIZUSAKI_AUTH` | | Required. `oidc` signs people in through an OpenID Connect provider. `none` has no sign-in, for a server only those who may see it can reach |
-| `MIZUSAKI_PUBLIC_URL` | | For `oidc`: where browsers reach the server. The provider sends them back to `/oauth/callback` there, and to `/signed-out` after a sign-out |
+| `MIZUSAKI_PUBLIC_URL` | | Where browsers reach the server. Required for `oidc`: the provider sends them back to `/oauth/callback` there, and to `/signed-out` after a sign-out. Link previews need it for their address and card |
 | `MIZUSAKI_OIDC_ISSUER`, `MIZUSAKI_OIDC_CLIENT_ID`, `MIZUSAKI_OIDC_CLIENT_SECRET` | | For `oidc`: the provider and the client |
 | `MIZUSAKI_OIDC_ALLOWED_GROUP` | `mizusaki-users` | The group a person has to be in |
 | `MIZUSAKI_OIDC_GROUPS_CLAIM` | `groups` | The claim of the ID token that lists the groups |
 | `MIZUSAKI_OIDC_SCOPES` | `openid profile email` | The scopes to ask for |
 | `MIZUSAKI_SESSION_KEY` | | For `oidc`: signs the session cookies, at least 32 bytes |
+| `MIZUSAKI_OG_IMAGE` | | The address of the picture link previews show, such as `https://cdn.example.com/mizusaki.png`; empty shows the built-in 1200x630 card, when `MIZUSAKI_PUBLIC_URL` is set |
 | `MIZUSAKI_AGENT_LISTEN` | `:7788` | The address the agent listens on |
 | `MIZUSAKI_AGENT_DIR` | | The directory with the host's stacks, written as you write it when you bring one up. Required |
 | `MIZUSAKI_AGENT_TOKEN` | | What the server has to send, at least 32 characters. Required, except for `status` |

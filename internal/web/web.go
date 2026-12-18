@@ -48,7 +48,9 @@ type Config struct {
 	// Auth puts the pages behind sign-in; nil leaves access to the network.
 	Auth    *auth.Auth
 	Version string
-	Log     *slog.Logger
+	// LinkPreview is what link previews show (R59).
+	LinkPreview LinkPreview
+	Log         *slog.Logger
 }
 
 // Server renders the pages.
@@ -56,16 +58,19 @@ type Server struct {
 	cfg Config
 	// tpls are the templates parsed once per language (R54).
 	tpls map[lang]*template.Template
-	now  func() time.Time
+	// og is the head's Open Graph part (R59).
+	og  ogMeta
+	now func() time.Time
 }
 
 // New parses the templates.
 func New(cfg Config) (*Server, error) {
-	s := &Server{cfg: cfg, now: time.Now, tpls: map[lang]*template.Template{}}
+	s := &Server{cfg: cfg, now: time.Now, tpls: map[lang]*template.Template{}, og: og(cfg.LinkPreview, cfg.Version)}
 	for _, opt := range langs {
 		l := opt.Code
 		tpl, err := template.New("").Funcs(template.FuncMap{
 			"asset": func(name string) string { return "/static/" + name + "?v=" + url.QueryEscape(cfg.Version) },
+			"og":    func() ogMeta { return s.og },
 			"seg":   url.PathEscape,
 			"short": func(commit string) string { return commit[:min(7, len(commit))] },
 			"local": func(t time.Time) string { return t.Local().Format("2006-01-02 15:04 MST") },
@@ -151,7 +156,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /oauth/callback", a.Callback)
 		mux.HandleFunc("GET /logout", a.Logout)
 		mux.HandleFunc("GET /signed-out", s.signedOut)
-		mux.Handle("/", a.Require(guarded))
+		mux.Handle("/", s.linkPreviews(a.Require(guarded)))
 	} else {
 		mux.Handle("/", guarded)
 	}

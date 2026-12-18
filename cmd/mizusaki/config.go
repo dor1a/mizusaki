@@ -3,14 +3,17 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dor1a/mizusaki/internal/agent"
 	"github.com/dor1a/mizusaki/internal/auth"
 	"github.com/dor1a/mizusaki/internal/server"
+	"github.com/dor1a/mizusaki/internal/web"
 )
 
 // Auth modes in MIZUSAKI_AUTH (R21).
@@ -95,12 +98,8 @@ func loadAuth(get func(key, def string) string) (*auth.Settings, error) {
 	if n := len(s.SessionKey); n > 0 && n < 32 {
 		errs = append(errs, fmt.Errorf("MIZUSAKI_SESSION_KEY must be at least 32 bytes, got %d", n))
 	}
-	if s.PublicURL != "" {
-		// The server serves from the root, so the URL can have no path.
-		u, err := url.Parse(s.PublicURL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			errs = append(errs, fmt.Errorf("MIZUSAKI_PUBLIC_URL must be an http or https address with no path, such as https://mizusaki.example.com, got %q", s.PublicURL))
-		}
+	if s.PublicURL != "" && !rootURL(s.PublicURL) {
+		errs = append(errs, fmt.Errorf("MIZUSAKI_PUBLIC_URL must be an http or https address with no path, query or user name, such as https://mizusaki.example.com, got %q", redacted(s.PublicURL)))
 	}
 	if !slices.Contains(s.Scopes, "openid") {
 		errs = append(errs, fmt.Errorf("MIZUSAKI_OIDC_SCOPES must include openid, got %q", strings.Join(s.Scopes, " ")))
@@ -109,4 +108,83 @@ func loadAuth(get func(key, def string) string) (*auth.Settings, error) {
 		return nil, err
 	}
 	return &s, nil
+}
+
+// loadLinkPreview reads what link previews show (R59). MIZUSAKI_PUBLIC_URL,
+// which oidc needs anyway, makes the preview's address and image absolute;
+// with none, previews have no address and no built-in card.
+// MIZUSAKI_OG_IMAGE replaces the card, and shows without a public URL too.
+func loadLinkPreview(get func(key, def string) string) (web.LinkPreview, error) {
+	p := web.LinkPreview{
+		PublicURL: strings.TrimRight(get("MIZUSAKI_PUBLIC_URL", ""), "/"),
+		Image:     strings.TrimSpace(get("MIZUSAKI_OG_IMAGE", "")),
+	}
+	var errs []error
+	if p.PublicURL != "" && !rootURL(p.PublicURL) {
+		errs = append(errs, fmt.Errorf("MIZUSAKI_PUBLIC_URL must be an http or https address with no path, query or user name, such as https://mizusaki.example.com, got %q", redacted(p.PublicURL)))
+	}
+	if p.Image != "" && !imageURL(p.Image) {
+		errs = append(errs, fmt.Errorf("MIZUSAKI_OG_IMAGE must be an http or https address with a host and no user name, such as https://cdn.example.com/mizusaki.png, got %q", redacted(p.Image)))
+	}
+	return p, errors.Join(errs...)
+}
+
+// rootURL tells whether s is an http or https address with no path, query
+// or fragment: the server serves from the root, and the address goes into
+// pages, so it must hold no user name or password either.
+func rootURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && webURL(u) && u.Path == "" && !strings.ContainsAny(s, "?#")
+}
+
+// imageURL tells whether s is an address a link preview can fetch the
+// picture from. It goes into pages too.
+func imageURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && webURL(u)
+}
+
+// webURL tells whether u is http or https with a well-formed host name, a
+// port in range if it has one, and no user name or password.
+func webURL(u *url.URL) bool {
+	if (u.Scheme != "https" && u.Scheme != "http") || !hostName(u.Hostname()) || u.User != nil {
+		return false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		return err == nil && n >= 1 && n <= 65535
+	}
+	return true
+}
+
+// hostName tells whether h is an IP address or a host name with no empty
+// label and, in ASCII, only letters, digits, hyphens and underscores. Other
+// characters pass, for an internationalized name; the browser checks the rest.
+func hostName(h string) bool {
+	if net.ParseIP(h) != nil {
+		return true
+	}
+	h = strings.TrimSuffix(h, ".")
+	if h == "" {
+		return false
+	}
+	for _, l := range strings.Split(h, ".") {
+		if l == "" {
+			return false
+		}
+		for _, c := range l {
+			if c < 0x80 && !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// redacted is s for an error message, with any password hidden.
+func redacted(s string) string {
+	if u, err := url.Parse(s); err == nil {
+		return u.Redacted()
+	}
+	return "the address given"
 }

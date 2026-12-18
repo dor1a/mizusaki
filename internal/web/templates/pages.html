@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
 <title>{{with .Title}}{{.}} · {{end}}mizusaki</title>
+{{template "og" og}}
 <link rel="icon" href="{{asset "favicon.svg"}}">
 <link rel="stylesheet" href="{{asset "style.css"}}">
 <script src="{{asset "mode.js"}}"></script>

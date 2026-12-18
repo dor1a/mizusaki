@@ -73,3 +73,48 @@ func TestLoadAuth(t *testing.T) {
 		})
 	}
 }
+
+// The preview settings are optional; the public URL loses a trailing slash
+// and both must be http or https addresses (R59).
+func TestLoadLinkPreview(t *testing.T) {
+	p, err := loadLinkPreview(from(map[string]string{}))
+	if err != nil || p.PublicURL != "" || p.Image != "" {
+		t.Errorf("none set: %+v, %v", p, err)
+	}
+	p, err = loadLinkPreview(from(map[string]string{
+		"MIZUSAKI_PUBLIC_URL": "https://mizusaki.example.com/",
+		"MIZUSAKI_OG_IMAGE":   " https://cdn.example.com/card.png ",
+	}))
+	if err != nil || p.PublicURL != "https://mizusaki.example.com" || p.Image != "https://cdn.example.com/card.png" {
+		t.Errorf("both set: %+v, %v", p, err)
+	}
+	// A bad address is refused, and a password in it stays out of the
+	// message.
+	for _, c := range []struct{ key, value string }{
+		{"MIZUSAKI_PUBLIC_URL", "https://mizusaki.example.com/app"},
+		{"MIZUSAKI_PUBLIC_URL", "https://mizusaki.example.com?"},
+		{"MIZUSAKI_PUBLIC_URL", "https://mizusaki.example.com#"},
+		{"MIZUSAKI_PUBLIC_URL", "https://user:secret@mizusaki.example.com"},
+		{"MIZUSAKI_PUBLIC_URL", "https://:443"},
+		{"MIZUSAKI_OG_IMAGE", "/static/card.png"},
+		{"MIZUSAKI_OG_IMAGE", "https://user:secret@cdn.example.com/card.png"},
+		{"MIZUSAKI_OG_IMAGE", "https://:443/card.png"},
+		{"MIZUSAKI_OG_IMAGE", "https://cdn.example.com:99999/card.png"},
+		{"MIZUSAKI_OG_IMAGE", "https://cdn..example.com/card.png"},
+		{"MIZUSAKI_PUBLIC_URL", "https://mizusaki..example.com"},
+	} {
+		if _, err := loadLinkPreview(from(map[string]string{c.key: c.value})); err == nil || !strings.Contains(err.Error(), c.key) || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s=%q: %v", c.key, c.value, err)
+		}
+	}
+}
+
+// Names a browser takes pass: an internationalized one, an IP address, a
+// trailing dot, a port.
+func TestPreviewAddressesThatPass(t *testing.T) {
+	for _, ok := range []string{"https://우리.example", "http://192.0.2.1:8080", "https://[::1]", "https://status.example.com.", "https://a_b.example.com"} {
+		if _, err := loadLinkPreview(from(map[string]string{"MIZUSAKI_PUBLIC_URL": ok, "MIZUSAKI_OG_IMAGE": ok + "/card.png"})); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+}

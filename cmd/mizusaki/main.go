@@ -88,10 +88,11 @@ func serve() error {
 	defer ln.Close()
 	agents, agentsErr := loadAgents(env)
 	settings, authErr := loadAuth(env)
-	if err := errors.Join(agentsErr, authErr); err != nil {
+	preview, previewErr := loadLinkPreview(env)
+	if err := errors.Join(agentsErr, authErr, previewErr); err != nil {
 		return err
 	}
-	config := web.Config{Agents: agents, Version: buildinfo.Version, Log: slog.Default()}
+	config := web.Config{Agents: agents, Version: buildinfo.Version, LinkPreview: preview, Log: slog.Default()}
 	if settings != nil {
 		config.Auth = auth.New(*settings, slog.Default())
 	} else {

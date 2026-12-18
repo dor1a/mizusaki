@@ -1,0 +1,21 @@
+<!-- The link-preview card. Render it to internal/web/static/og.png with:
+docker run --rm -v "$PWD:/w" -w /w alpine:3.22 sh -c 'apk add -q rsvg-convert font-inter && rsvg-convert -w 1200 -h 630 -o internal/web/static/og.png docs/logo/og.svg' -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <rect width="1200" height="630" fill="#13141c"/>
+  <g transform="translate(90,165)">
+    <rect width="300" height="300" rx="69" fill="#1a1b26" stroke="#2a2e42" stroke-width="3"/>
+    <g transform="scale(3.125)">
+  
+  <rect x="12" y="12" width="20" height="26" rx="4" fill="#f7768e"/>
+  <polygon points="62,84 86,84 74,58" fill="#9ece6a"/>
+  <g transform="translate(47,49) rotate(-45) scale(2.1)"><polygon points="-13,-5.5 8,-5.5 15,0 8,5.5 -13,5.5" fill="#414868"/><rect x="-6.5" y="-3.5" width="6" height="7" rx="0.8" fill="#7aa2f7"/><rect x="0.5" y="-3.5" width="6" height="7" rx="0.8" fill="#7aa2f7"/><rect x="-11.5" y="-3" width="4" height="6" rx="0.8" fill="#c0caf5"/></g>
+</g>
+  </g>
+  <g font-family="Inter, sans-serif">
+  <text x="440" y="285" font-size="96" font-weight="700" fill="#c0caf5">mizusaki</text>
+  <text x="440" y="352" font-size="34" fill="#a9b1d6">Keeps the Docker Compose stacks</text>
+  <text x="440" y="400" font-size="34" fill="#a9b1d6">on each host in line with a Git repository,</text>
+  <text x="440" y="448" font-size="34" fill="#a9b1d6">with one agent per host</text>
+  <text x="90" y="575" font-size="26" fill="#565f89">github.com/dor1a/mizusaki</text>
+  </g>
+</svg>
