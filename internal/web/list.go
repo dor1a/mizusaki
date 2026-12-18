@@ -301,6 +301,23 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "list", v)
 }
 
+// side draws the sidebar's hosts with their dots and counts for every page but
+// the application list, whose own answers bring them (R50). It asks for the
+// last state each agent worked out, as a page that opens does (R49): an agent
+// has it at once while it holds, and works one out only when it does not, so
+// the pages that ask every 30 seconds add little work on the hosts. host is the
+// host the page is about, marked as the current one.
+func (s *Server) side(w http.ResponseWriter, r *http.Request) {
+	var q listQuery
+	for _, a := range s.cfg.Agents {
+		if a.Name == r.URL.Query().Get("host") {
+			q.Host = a.Name
+		}
+	}
+	v := buildList(s.askBy(r.Context(), (*server.Agent).Last, askLimit, false), q)
+	s.render(w, r, http.StatusOK, "side-hosts", v)
+}
+
 // quick tells the first looks of a page that opens, counted from 1, and is 0
 // for every other request. A first look has something to show soon: it gets the
 // last state of each host. Its answer then has the page ask for the state now,
@@ -323,10 +340,16 @@ const looks = 3
 // ask asks every agent for its state at once. With quick it asks for the last
 // one, and a host that has none in a moment is still asked.
 func (s *Server) ask(ctx context.Context, quick bool) []hostPart {
-	limit, state := askLimit, (*server.Agent).Status
 	if quick {
-		limit, state = quickLimit, (*server.Agent).Last
+		return s.askBy(ctx, (*server.Agent).Last, quickLimit, true)
 	}
+	return s.askBy(ctx, (*server.Agent).Status, askLimit, false)
+}
+
+// askBy asks every agent at once with state, waiting at most limit for each.
+// With quick a host that has nothing in time is still asked, and else it does
+// not answer.
+func (s *Server) askBy(ctx context.Context, state func(*server.Agent, context.Context) (protocol.Report, error), limit time.Duration, quick bool) []hostPart {
 	parts := make([]hostPart, len(s.cfg.Agents))
 	var wg sync.WaitGroup
 	for i, a := range s.cfg.Agents {
@@ -343,7 +366,7 @@ func (s *Server) ask(ctx context.Context, quick bool) []hostPart {
 			case quick && c.Err() != nil:
 				p.Asking = true
 			case errors.Is(c.Err(), context.DeadlineExceeded):
-				p.Err = uif("the agent did not answer within %s", askLimit)
+				p.Err = uif("the agent did not answer within %s", limit)
 				s.cfg.Log.Warn("agent", "host", a.Name, "err", p.Err)
 			default:
 				p.Err = err.Error()

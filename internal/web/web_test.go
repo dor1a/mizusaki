@@ -217,10 +217,10 @@ func TestPages(t *testing.T) {
 		not  []string
 	}{
 		{"/", 200, []string{`hx-get="/list" hx-include="#filters"`, `id="filters"`, `<option value="">All</option><option>up</option><option>down</option>`, `value="list" checked`,
-			`href="/?host=up"><span`, `href="/" aria-current="page"`, "/static/home.js?v=v1", `id="cards"`, `id="side-hosts"`}, []string{"selected", "Asking…</span>"}},
+			`href="/?host=up" id="side-host-up"><span`, `href="/" aria-current="page"`, "/static/home.js?v=v1", `id="cards"`, `id="side-hosts"`}, []string{"selected", "Asking…</span>"}},
 		{"/?host=up&sync=OutOfSync&health=Degraded&auto=On&look=1&q=a%20b&view=tiles", 200, []string{`<option selected>up</option>`, `<option selected>OutOfSync</option>`,
 			`<option selected>Degraded</option>`, `<option value="On" selected>On</option>`, `name="look" value="1" checked`, `value="a b"`, `value="tiles" checked`,
-			`href="/?host=up" aria-current="true"`, "<title>up · mizusaki", `href="/?auto=On&amp;health=Degraded&amp;host=up&amp;look=1&amp;q=a&#43;b&amp;sync=OutOfSync&amp;view=tiles"`},
+			`href="/?host=up" id="side-host-up" aria-current="true"`, "<title>up · mizusaki", `href="/?auto=On&amp;health=Degraded&amp;host=up&amp;look=1&amp;q=a&#43;b&amp;sync=OutOfSync&amp;view=tiles"`},
 			[]string{`href="/" aria-current`, `value="list" checked`}},
 		{"/?sync=nope&view=nope", 200, []string{`value="list" checked`}, []string{"selected"}},
 		{"/?host=nope", 404, []string{"no host of that name"}, nil},
@@ -251,7 +251,7 @@ func TestPages(t *testing.T) {
 		{"/list?q=PROXY", 200, []string{`<a href="/apps/up/10-edge">`, "1 of 4 apps"}, []string{`<a href="/apps/up/50-apps">`}},
 		{"/list?look=1", 200, []string{"3 of 4 apps", `class="btn small on" href="/" data-f="look"`}, []string{`<a href="/apps/up/10-edge">`}},
 		{"/list?host=up&sync=Synced&health=Degraded&view=tiles", 200, []string{"No application matches these filters", `<a href="/?view=tiles" data-clear>`,
-			`href="/?host=up" aria-current="true"`}, []string{"<h2>down</h2>", "<h2>up</h2>"}},
+			`href="/?host=up" id="side-host-up" aria-current="true"`}, []string{"<h2>down</h2>", "<h2>up</h2>"}},
 		{"/list?host=down", 200, []string{"<h2>down</h2>", "1 host not answering", `<div class="big">0</div>`}, []string{"<h2>up</h2>", "No application matches"}},
 		{"/list?sync=nope&host=nope&health=nope&auto=nope", 200, []string{`<div class="big">4</div>`, "<h2>up</h2>", "<h2>down</h2>"}, nil},
 		{"/apps/up/50-apps", 200, []string{`hx-get="/apps/up/50-apps/status"`, `hx-get="/apps/up/50-apps/diff"`, `<a href="/?host=up">up</a>`, `data-base="/apps/up/50-apps"`,
@@ -348,7 +348,7 @@ func TestSignIn(t *testing.T) {
 	a := auth.New(auth.Settings{PublicURL: "https://m.example.com", Issuer: "http://127.0.0.1:1", ClientID: "m", ClientSecret: "s", Group: "g",
 		GroupsClaim: "groups", Scopes: []string{"openid"}, SessionKey: []byte(strings.Repeat("k", 32))}, nil)
 	h := pages(t, a)
-	for _, path := range []string{"/", "/list", "/list?host=nope", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope",
+	for _, path := range []string{"/", "/list", "/list?host=nope", "/side", "/side?host=up", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope",
 		"/notifications", "/notifications/up", "/settings", "/settings/parts"} {
 		w := get(h, path)
 		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/login?next=") || strings.Contains(w.Body.String(), "applications") {

@@ -129,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	app := http.NewServeMux()
 	app.HandleFunc("GET /{$}", s.home)
 	app.HandleFunc("GET /list", s.list)
+	app.HandleFunc("GET /side", s.side)
 	app.HandleFunc("GET /apps/{host}/{app}", s.app)
 	app.HandleFunc("GET /apps/{host}/{app}/status", s.appStatus)
 	app.HandleFunc("GET /apps/{host}/{app}/diff", s.appDiff)
