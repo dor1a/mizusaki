@@ -68,7 +68,7 @@ A sync window keeps mizusaki from syncing while hikifune runs its updates.
 
 ## Install
 
-The examples are for a host `web1` and use the 0.1.3 images, `ghcr.io/dor1a/mizusaki:0.1.3` and `ghcr.io/dor1a/mizusaki-agent:0.1.3`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
+The examples are for a host `web1` and use the 0.1.4 images, `ghcr.io/dor1a/mizusaki:0.1.4` and `ghcr.io/dor1a/mizusaki-agent:0.1.4`, for amd64 and arm64. Update the server and its agents together: they refuse to talk when their protocols differ.
 
 ### 1. The host
 
@@ -97,7 +97,7 @@ Put a key that can only read the repository in `ssh` as `id_ed25519`, such as a 
 ```yaml
 services:
   mizusaki-agent:
-    image: ghcr.io/dor1a/mizusaki-agent:0.1.3
+    image: ghcr.io/dor1a/mizusaki-agent:0.1.4
     restart: unless-stopped
     network_mode: host
     labels:
@@ -131,7 +131,7 @@ services:
 ```yaml
 services:
   mizusaki:
-    image: ghcr.io/dor1a/mizusaki:0.1.3
+    image: ghcr.io/dor1a/mizusaki:0.1.4
     restart: unless-stopped
     ports:
       - "127.0.0.1:7787:7787"
