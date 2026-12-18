@@ -141,7 +141,7 @@ func (s *Server) Handler() http.Handler {
 	app.HandleFunc("GET /notifications", s.notifications)
 	app.HandleFunc("GET /notifications/{host}", s.hostMessages)
 	app.HandleFunc("GET /settings", s.settings)
-	app.HandleFunc("GET /settings/{host}", s.hostSettings)
+	app.HandleFunc("GET /settings/parts", s.settingsParts)
 	// A POST from another site, which a signed-in browser would send with
 	// its cookie, is refused (R34).
 	guarded := http.NewCrossOriginProtection().Handler(app)

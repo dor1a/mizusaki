@@ -48,14 +48,19 @@
   <div class="table-scroll"><table class="list agents">
     <thead><tr><th>{{t "Host"}}</th><th>{{t "Address"}}</th></tr></thead>
     <tbody>{{range .}}
-    <tr><td><a href="#host-{{.Name}}">{{.Name}}</a></td><td><code>{{.URL}}</code></td></tr>{{end}}
+    <tr><td>{{.Name}}</td><td><code>{{.URL}}</code></td></tr>{{end}}
     </tbody>
   </table></div>
+  {{end}}
+  {{if $.Shown}}
+  <div class="repository" id="repository" hx-get="/settings/parts" hx-trigger="load" hx-sync="this:drop">
+    <h3 class="section-title">{{t "Repository"}} <span class="muted small">{{t "Asking…"}}</span></h3>
+  </div>
   {{end}}
 </section>
 {{end}}
 {{range .Shown}}
-<section class="group" id="host-{{.}}" hx-get="/settings/{{seg .}}" hx-trigger="load" hx-sync="this:drop">
+<section class="group" id="host-{{.}}">
   <div class="group-head"><span class="dot never"></span><h2>{{.}}</h2><span class="muted small">{{t "Asking…"}}</span></div>
 </section>
 {{end}}
@@ -78,21 +83,29 @@
   {{with .Poll}}<tr><th scope="row">{{t "Looks"}}</th><td>{{tf "every %s" .}}</td></tr>{{end}}
   <tr><th scope="row">{{t "Discord"}}</th><td>{{if .Webhook}}<code>{{.Webhook}}</code> <span class="muted small">{{t "token hidden"}}</span>{{else if .Discord}}{{t "on"}}{{else}}{{t "off: the messages show under Notifications only"}}{{end}}</td></tr>
   <tr><th scope="row">{{t "Links in messages"}}</th><td>{{with .WebURL}}<code>{{.}}</code>{{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>
+  {{with .File}}<tr><th scope="row">{{t "Settings file"}}</th><td><code>{{.Path}}</code> {{if .Commit}}{{t "at"}} <code>{{$.Short}}</code>{{else if not .Err}}{{t "in the checkout"}}{{end}}{{with .Err}} <span class="badge bad">{{t .}}</span>{{end}}</td></tr>{{end}}
   </tbody>
 </table></div>
-{{with .File}}
-<h3 class="section-title"><code>{{.Path}}</code> {{with .Commit}}{{t "at"}} <code>{{short .}}</code>{{else}}{{t "in the checkout"}}{{end}}</h3>
-{{with .Err}}<p class="msg bad">{{t .}}</p>{{else}}
+{{end}}{{end}}
+{{- end}}
+
+{{define "settings-parts" -}}
+{{template "repo-settings" .Repo}}
+{{range .Hosts}}<section class="group" id="host-{{.Name}}" hx-swap-oob="true">{{template "host-settings" .}}</section>
+{{end}}
+{{- end}}
+
+{{define "repo-settings" -}}
+<h3 class="section-title">{{t "Repository"}}</h3>
+{{range .Files}}
+<p class="file-head"><code>{{.Path}}</code> {{if .Commit}}{{t "at"}} <code>{{.Short}}</code>{{else}}{{t "in the checkout"}}{{end}}{{if $.Split}} <span class="muted small">{{tf "read by %s" .Hosts}}</span>{{end}}</p>
 <div class="table-scroll"><table class="list">
-  <thead><tr><th>{{t "Setting"}}</th><th>{{t "Pattern"}}</th><th>{{t "Applications here"}}</th></tr></thead>
+  <thead><tr><th>{{t "Setting"}}</th><th>{{t "Pattern"}}</th><th>{{t "Applications"}}</th></tr></thead>
   <tbody>
-  {{range .Manual}}<tr><td>{{t "manual"}}</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>{{end}}
-  {{range .Auto}}<tr><td>{{t "auto"}}</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>{{end}}
-  {{range .Prune}}<tr><td>{{t "prune"}}</td><td><code>{{.Pattern}}</code></td><td>{{range .Stacks}}<code>{{.}}</code> {{else}}<span class="muted">{{t "none"}}</span>{{end}}</td></tr>{{end}}
-  {{range .Windows}}<tr><td>{{t "sync window"}}</td><td><code>{{.From}}-{{.To}} {{.Zone}}</code></td><td>{{if .On}}<span class="badge warn">{{t "on now"}}</span>{{else}}<span class="muted">{{t "off now"}}</span>{{end}}</td></tr>{{end}}
-  {{if not (or .Manual .Auto .Prune .Windows)}}<tr><td colspan="3" class="muted">{{t "Nothing set: no application is synced on its own, and any can be synced with the Sync button."}}</td></tr>{{end}}
+  {{range .Rows}}<tr><td>{{t .Kind}}</td><td><code>{{.Pattern}}</code></td><td>{{if .Window}}{{if .OnAt}}<span class="badge warn wrap">{{tf "on now at %s" .OnAt}}</span>{{else if .On}}<span class="badge warn">{{t "on now"}}</span>{{else}}<span class="muted">{{t "off now"}}</span>{{end}}{{else}}{{range .Apps}}<code>{{.}}</code> {{else}}<span class="muted">{{t "none"}}</span>{{end}}{{end}}</td></tr>
+  {{else}}<tr><td colspan="3" class="muted">{{t "Nothing set: no application is synced on its own, and any can be synced with the Sync button."}}</td></tr>{{end}}
   </tbody>
 </table></div>
-{{end}}{{end}}
-{{end}}{{end}}
+{{end}}
+{{range .Problems}}<p class="msg bad">{{.Hosts}}: {{t .Err}}{{if .Commit}} ({{t "at"}} <code>{{.Short}}</code>){{end}}</p>{{end}}
 {{- end}}

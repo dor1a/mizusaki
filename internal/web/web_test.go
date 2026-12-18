@@ -295,10 +295,16 @@ func TestPages(t *testing.T) {
 		{"/notifications/up", 200, []string{"3 messages", `href="/apps/up/50-apps">h1/50-apps synced &lt;b&gt;</a>`, "<br><code>abc1234</code> fix _x_ (Ann)", "automatic sync",
 			`class="badge good">sent`, `class="badge bad">not sent`, "Discord answered 500", `class="message warn"`, "waiting", "1m ago"}, []string{"<b>", `\_`, "Discord off"}},
 		{"/notifications/down", 200, []string{"the agent cannot be reached"}, []string{"message"}},
-		{"/settings", 200, []string{`href="/settings" aria-current="page"`, "none: anyone who reaches", `hx-get="/settings/up"`, `<a href="#host-up">up</a></td><td><code>http://127.0.0.1`}, nil},
-		{"/settings/up", 200, []string{"follows <code>main</code>", "every 1m0s", "Compose 5.0.1", "<code>.cd/mizusaki.json</code> at <code>abcdef1</code>", "<code>*/10-*</code>",
-			"<code>10-edge</code>", "<code>up/90-*</code>", "on now", "the <code>.env</code> in each application", "https://cd.example.com/apps/up"}, nil},
-		{"/settings/down", 200, []string{"the agent cannot be reached"}, []string{"follows"}},
+		{"/settings", 200, []string{`href="/settings" aria-current="page"`, "none: anyone who reaches", `hx-get="/settings/parts"`, `<section class="group" id="host-up">`,
+			`<td>up</td><td><code>http://127.0.0.1`}, []string{`hx-get="/settings/up"`}},
+		// One answer of each agent shows the repository's part and, out of
+		// band, every host's part.
+		{"/settings/parts", 200, []string{"Repository", "<code>.cd/mizusaki.json</code> at <code>abcdef1</code>", "<code>*/10-*</code>", "<code>up/10-edge</code>",
+			"<code>up/90-*</code>", "on now", "down: the agent cannot be reached", "read by up",
+			`<section class="group" id="host-up" hx-swap-oob="true">`, "follows <code>main</code>", "every 1m0s", "Compose 5.0.1",
+			"the <code>.env</code> in each application", "https://cd.example.com/apps/up",
+			`<section class="group" id="host-down" hx-swap-oob="true">`}, nil},
+		{"/settings/up", 404, nil, nil},
 		{"/nope", 404, nil, nil},
 	} {
 		t.Run(c.path, func(t *testing.T) {
@@ -343,7 +349,7 @@ func TestSignIn(t *testing.T) {
 		GroupsClaim: "groups", Scopes: []string{"openid"}, SessionKey: []byte(strings.Repeat("k", 32))}, nil)
 	h := pages(t, a)
 	for _, path := range []string{"/", "/list", "/list?host=nope", "/apps/up/50-apps", "/apps/up/50-apps/status", "/apps/up/50-apps/diff", "/nope",
-		"/notifications", "/notifications/up", "/settings", "/settings/up"} {
+		"/notifications", "/notifications/up", "/settings", "/settings/parts"} {
 		w := get(h, path)
 		if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/login?next=") || strings.Contains(w.Body.String(), "applications") {
 			t.Errorf("%s: %d to %q\n%s", path, w.Code, w.Header().Get("Location"), w.Body)
@@ -371,7 +377,7 @@ func TestSettingsSignIn(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.settings(w, httptest.NewRequest("GET", "/settings", nil))
 	body := w.Body.String()
-	for _, want := range []string{`Issuer</th><td><code>https://id.example.com/app</code>`, `Allowed group</th><td><code>admins</code>`, "<code>https://m.example.com</code>", "<a href=\"#host-up\">up</a></td><td><code>http://192.0.2.1:7788</code>"} {
+	for _, want := range []string{`Issuer</th><td><code>https://id.example.com/app</code>`, `Allowed group</th><td><code>admins</code>`, "<code>https://m.example.com</code>", "<td>up</td><td><code>http://192.0.2.1:7788</code>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %q", want)
 		}
